@@ -90,6 +90,26 @@ Le type envoyé est celui du `Blob`, `text/plain` pour du texte, sinon binaire ;
 
 Les buckets se gèrent avec la clé `service_role`, côté serveur : `storage.createBucket('photos', { public: false })`, `listBuckets()`, `deleteBucket('photos')`. Qui lit et écrit quels fichiers se décide par des politiques sur `storage.objects` (voir `baseveo-storage/README.md`).
 
+## Temps réel
+
+```ts
+const subscription = baseveo.realtime.subscribe(
+  { table: 'notes', event: 'INSERT', filter: 'owner=eq.42' }, // event : '*' par défaut
+  {
+    onChange: (change) => console.log(change.event, change.record, change.old_record),
+    onStatus: (status) => {
+      if (status.status === 'missed') reload(); // changements perdus pendant une coupure
+      if (status.status === 'error') console.error(status.error.code);
+    },
+  },
+);
+subscription.unsubscribe();
+```
+
+Une seule connexion WebSocket, ouverte au premier abonnement et fermée après le dernier. Elle envoie le jeton de l'utilisateur connecté et suit connexion, renouvellement et déconnexion ; si le jeton ne peut pas être renouvelé, les abonnements échouent au lieu de continuer en anonyme. Après une coupure, le client se reconnecte, se réabonne et signale `missed`. Un schéma zod en troisième argument vérifie et type `record`.
+
+La table doit être dans la publication `baseveo_realtime` (voir `baseveo-realtime/README.md`).
+
 ## Vérifier
 
 ```bash
@@ -107,7 +127,7 @@ BASEVEO_URL=http://localhost:8000 BASEVEO_ANON_KEY="$ANON_KEY" BASEVEO_SERVICE_R
 
 ## Pas encore fait
 
-- Realtime, en attente du service. Envoi en plusieurs parties et suivi de progression pour les gros fichiers.
+- Broadcast et présence, en attente du service. Envoi en plusieurs parties et suivi de progression pour les gros fichiers.
 - Relations imbriquées, filtres `or`, upsert, comptage, appels `/rpc` : en attente de `baseveo-rest`.
 - Synchronisation de la session entre onglets : deux onglets qui renouvellent en même temps réutilisent le même refresh token, et le serveur révoque alors la session.
 - Une valeur de liste `in` ne peut pas contenir de guillemet double, et `like` ne peut pas chercher un `*` littéral : la syntaxe du service n'a pas d'échappement.

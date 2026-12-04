@@ -14,7 +14,8 @@ SDK client TypeScript de Baseveo. Il ne parle qu'au gateway (`baseveo-gateway`),
 - `src/auth.ts` : session, renouvellement du jeton, stockage
 - `src/rest.ts` : `QueryBuilder`, qui écrit la syntaxe de requête de `baseveo-rest`
 - `src/storage.ts` : buckets et fichiers ; les chemins sont échappés segment par segment et `.` ou `..` refusés, que le parseur d'URL résoudrait
-- `src/client.ts` : `createClient`, relie auth, rest et storage
+- `src/realtime.ts` : `RealtimeClient`, une WebSocket partagée par les abonnements, jeton envoyé dans un message `auth`, reconnexion avec backoff
+- `src/client.ts` : `createClient`, relie auth, rest, storage et realtime
 - `src/test-support/` : faux `fetch` des tests, exclu de la compilation
 
 ## Règles à ne pas casser
@@ -22,6 +23,7 @@ SDK client TypeScript de Baseveo. Il ne parle qu'au gateway (`baseveo-gateway`),
 - Les erreurs du serveur et du réseau sont renvoyées dans `{ data, error }`, jamais levées. Seules les options invalides de `createClient` lèvent (ZodError).
 - Toute réponse du serveur et toute session stockée passent par un schéma zod avant d'être utilisées.
 - Une requête (table ou fichier) dont le jeton n'a pas pu être renouvelé échoue : elle ne part jamais en anonyme à la place.
+- Le temps réel suit la même règle : si le jeton ne peut pas être renouvelé, la connexion est fermée et les abonnements échouent.
 - Un seul refresh en vol à la fois : le serveur révoque la session si un refresh token sert deux fois.
 
 ## Conventions

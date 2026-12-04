@@ -28,4 +28,14 @@ export {
   type StoredObject,
   type UploadOptions,
 } from './storage.js';
+export {
+  RealtimeClient,
+  type Change,
+  type OpenSocket,
+  type RealtimeEvent,
+  type SubscribeOptions,
+  type Subscription,
+  type SubscriptionCallbacks,
+  type SubscriptionStatus,
+} from './realtime.js';
 export { BaseveoError, type Fetch, type Result } from './http.js';

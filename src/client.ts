@@ -8,6 +8,7 @@ import { z } from 'zod';
 import { AuthClient, type SessionStorage } from './auth.js';
 import { failure, Transport, type Fetch, type Request, type Result } from './http.js';
 import { anyRowSchema, QueryBuilder, type Send } from './rest.js';
+import { openWebSocket, RealtimeClient, type OpenSocket } from './realtime.js';
 import { StorageClient, type Download } from './storage.js';
 
 const clientOptionsSchema = z.object({
@@ -28,6 +29,8 @@ export interface ClientOptions {
   storageKey?: string;
   /** `fetch` to use; the global one by default. */
   fetch?: Fetch;
+  /** Opens the realtime WebSocket; the global `WebSocket` by default. */
+  openSocket?: OpenSocket;
 }
 
 /** A configured client for one Baseveo project. */
@@ -44,6 +47,8 @@ export interface BaseveoClient {
   from<Row>(table: string, rowSchema: z.ZodType<Row>): QueryBuilder<Row>;
   /** Buckets and files. */
   readonly storage: StorageClient;
+  /** Row changes pushed as they are committed. */
+  readonly realtime: RealtimeClient;
 }
 
 /**
@@ -92,5 +97,11 @@ export function createClient(options: ClientOptions): BaseveoClient {
       : new QueryBuilder(table, sendAsCaller, rowSchema);
   }
 
-  return { url, auth, from, storage: new StorageClient(url, sendAsCaller, downloadAsCaller) };
+  return {
+    url,
+    auth,
+    from,
+    storage: new StorageClient(url, sendAsCaller, downloadAsCaller),
+    realtime: new RealtimeClient(url, settings.apiKey, auth, options.openSocket ?? openWebSocket),
+  };
 }
