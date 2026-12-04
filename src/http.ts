@@ -59,6 +59,12 @@ export function parseWith<T>(schema: z.ZodType<T>, data: unknown): Result<T> {
 
 const errorBodySchema = z.object({ error: z.string(), message: z.string() });
 
+/** File contents sent as they are, with their media type. */
+export interface Upload {
+  content: Blob | BufferSource | string;
+  contentType: string;
+}
+
 /** What a single call to the gateway needs. */
 export interface Request {
   method: 'GET' | 'POST' | 'PATCH' | 'DELETE';
@@ -67,6 +73,10 @@ export interface Request {
   query?: URLSearchParams;
   /** Sent as JSON when present. */
   body?: unknown;
+  /** Sent as it is when present, instead of a JSON body. */
+  upload?: Upload;
+  /** Extra headers, such as `X-Upsert`. */
+  headers?: Readonly<Record<string, string>>;
   /** User access token; the API key is used as bearer token without one. */
   accessToken?: string;
 }
@@ -85,27 +95,11 @@ export class Transport {
 
   /** Sends a request and returns its decoded JSON body, or `null` for an empty answer. */
   async send(request: Request): Promise<Result<unknown>> {
-    const query = request.query?.toString() ?? '';
-    const target = this.#url + request.path + (query === '' ? '' : `?${query}`);
-    const headers: Record<string, string> = {
-      apikey: this.#apiKey,
-      Authorization: `Bearer ${request.accessToken ?? this.#apiKey}`,
-    };
-    const init: RequestInit = { method: request.method, headers };
-    if (request.body !== undefined) {
-      headers['Content-Type'] = 'application/json';
-      init.body = JSON.stringify(request.body);
+    const exchanged = await this.#exchange(request, (response) => response.text());
+    if (exchanged.error !== null) {
+      return failure(exchanged.error);
     }
-
-    let response: Response;
-    let text: string;
-    try {
-      response = await this.#fetch(target, init);
-      text = await response.text();
-    } catch (error: unknown) {
-      const reason = error instanceof Error ? error.message : String(error);
-      return failure(new BaseveoError(0, 'network_error', `could not reach Baseveo: ${reason}`));
-    }
+    const { response, content: text } = exchanged.data;
 
     let body: unknown = null;
     if (text !== '') {
@@ -118,15 +112,68 @@ export class Transport {
         );
       }
     }
+    return response.ok ? success(body) : failure(errorFrom(response.status, body, text));
+  }
 
-    if (!response.ok) {
-      const parsed = errorBodySchema.safeParse(body);
-      return failure(
-        parsed.success
-          ? new BaseveoError(response.status, parsed.data.error, parsed.data.message)
-          : new BaseveoError(response.status, `http_${String(response.status)}`, text),
-      );
+  /** Sends a request whose successful answer is file contents, returned as a Blob. */
+  async download(request: Request): Promise<Result<Blob>> {
+    const exchanged = await this.#exchange(request, async (response) =>
+      response.ok ? response.blob() : response.text(),
+    );
+    if (exchanged.error !== null) {
+      return failure(exchanged.error);
     }
-    return success(body);
+    const { response, content } = exchanged.data;
+    if (content instanceof Blob) {
+      return success(content);
+    }
+    return failure(errorFrom(response.status, parseJsonOrNull(content), content));
+  }
+
+  /** Sends the request and reads the answer with `read`, turning a failed connection into an error. */
+  async #exchange<Content>(
+    request: Request,
+    read: (response: Response) => Promise<Content>,
+  ): Promise<Result<{ response: Response; content: Content }>> {
+    const query = request.query?.toString() ?? '';
+    const target = this.#url + request.path + (query === '' ? '' : `?${query}`);
+    const headers: Record<string, string> = {
+      ...request.headers,
+      apikey: this.#apiKey,
+      Authorization: `Bearer ${request.accessToken ?? this.#apiKey}`,
+    };
+    const init: RequestInit = { method: request.method, headers };
+    if (request.upload !== undefined) {
+      headers['Content-Type'] = request.upload.contentType;
+      init.body = request.upload.content;
+    } else if (request.body !== undefined) {
+      headers['Content-Type'] = 'application/json';
+      init.body = JSON.stringify(request.body);
+    }
+
+    try {
+      const response = await this.#fetch(target, init);
+      return success({ response, content: await read(response) });
+    } catch (error: unknown) {
+      const reason = error instanceof Error ? error.message : String(error);
+      return failure(new BaseveoError(0, 'network_error', `could not reach Baseveo: ${reason}`));
+    }
+  }
+}
+
+/** Reads the gateway's `{error, message}` answer, or names the error after its status. */
+function errorFrom(status: number, body: unknown, text: string): BaseveoError {
+  const parsed = errorBodySchema.safeParse(body);
+  return parsed.success
+    ? new BaseveoError(status, parsed.data.error, parsed.data.message)
+    : new BaseveoError(status, `http_${String(status)}`, text);
+}
+
+/** Decodes text as JSON, or returns null for anything else, such as an HTML error page. */
+function parseJsonOrNull(text: string): unknown {
+  try {
+    return JSON.parse(text);
+  } catch {
+    return null;
   }
 }

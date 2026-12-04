@@ -19,4 +19,13 @@ export {
   type IsValue,
   type RowInput,
 } from './rest.js';
+export {
+  BucketClient,
+  StorageClient,
+  type Bucket,
+  type FileBody,
+  type ListOptions,
+  type StoredObject,
+  type UploadOptions,
+} from './storage.js';
 export { BaseveoError, type Fetch, type Result } from './http.js';

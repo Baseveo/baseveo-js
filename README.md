@@ -1,6 +1,6 @@
 # baseveo-js
 
-SDK client TypeScript de Baseveo, publié sur npm sous `@baseveo/baseveo-js`. Il parle au gateway d'un projet : authentification (`/auth/v1`) et tables (`/rest/v1`).
+SDK client TypeScript de Baseveo, publié sur npm sous `@baseveo/baseveo-js`. Il parle au gateway d'un projet : authentification (`/auth/v1`), tables (`/rest/v1`) et fichiers (`/storage/v1`).
 
 Fait partie de Baseveo, une plateforme backend-as-a-service open source. Choix de conception : `baseveo-docs/decisions/0005-sdk-js.md`.
 
@@ -72,6 +72,24 @@ const todo = z.object({ id: z.number(), title: z.string() });
 const { data } = await baseveo.from('todos', todo).select('id,title'); // data: { id: number; title: string }[] | null
 ```
 
+## Fichiers
+
+```ts
+const photos = baseveo.storage.from('photos');
+
+await photos.upload('alice/chat.jpg', file); // Blob, File, ArrayBuffer, Uint8Array ou texte
+await photos.upload('alice/chat.jpg', file, { upsert: true }); // remplace le fichier existant
+const { data: blob } = await photos.download('alice/chat.jpg');
+const { data: files } = await photos.list({ prefix: 'alice/', limit: 50 });
+await photos.remove('alice/chat.jpg');
+
+const { data: url } = baseveo.storage.from('logos').getPublicUrl('logo.svg'); // bucket public, sans clé
+```
+
+Le type envoyé est celui du `Blob`, `text/plain` pour du texte, sinon binaire ; `contentType` le remplace. Un chemin avec un segment vide, `.` ou `..` est refusé avant tout envoi (`invalid_input`).
+
+Les buckets se gèrent avec la clé `service_role`, côté serveur : `storage.createBucket('photos', { public: false })`, `listBuckets()`, `deleteBucket('photos')`. Qui lit et écrit quels fichiers se décide par des politiques sur `storage.objects` (voir `baseveo-storage/README.md`).
+
 ## Vérifier
 
 ```bash
@@ -80,7 +98,7 @@ pnpm install && pnpm check
 
 Lance Prettier, ESLint, le type-check, les tests unitaires (Vitest, sans réseau) puis la compilation.
 
-Tests d'intégration contre la pile de `baseveo-infra` lancée en local. Ils demandent la table `todos` de `baseveo-rest/README.md` (droits `SELECT`, `INSERT`, `UPDATE`, `DELETE` pour `authenticated`) et créent deux comptes à chaque passage :
+Tests d'intégration contre la pile de `baseveo-infra` lancée en local. Ils demandent la table `todos` de `baseveo-rest/README.md` (droits `SELECT`, `INSERT`, `UPDATE`, `DELETE` pour `authenticated`), créent deux comptes à chaque passage, et un bucket qu'ils suppriment à la fin :
 
 ```bash
 set -a; . ../baseveo-infra/compose/.env; set +a
@@ -89,7 +107,7 @@ BASEVEO_URL=http://localhost:8000 BASEVEO_ANON_KEY="$ANON_KEY" BASEVEO_SERVICE_R
 
 ## Pas encore fait
 
-- Storage et realtime, en attente des services.
+- Realtime, en attente du service. Envoi en plusieurs parties et suivi de progression pour les gros fichiers.
 - Relations imbriquées, filtres `or`, upsert, comptage, appels `/rpc` : en attente de `baseveo-rest`.
 - Synchronisation de la session entre onglets : deux onglets qui renouvellent en même temps réutilisent le même refresh token, et le serveur révoque alors la session.
 - Une valeur de liste `in` ne peut pas contenir de guillemet double, et `like` ne peut pas chercher un `*` littéral : la syntaxe du service n'a pas d'échappement.

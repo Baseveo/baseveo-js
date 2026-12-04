@@ -10,11 +10,20 @@ export interface SentRequest {
   method: string;
   url: URL;
   headers: Record<string, string>;
+  /** The decoded body of a JSON request. */
   body: unknown;
+  /** The body as sent, for uploads. */
+  rawBody: RequestInit['body'];
 }
 
-/** A queued answer: a status with a JSON body, or an error thrown as by a failed connection. */
-export type FakeAnswer = { status: number; body?: unknown } | { networkError: string };
+/**
+ * A queued answer: a status with a JSON body, file contents with their type, or an error thrown
+ * as by a failed connection.
+ */
+export type FakeAnswer =
+  | { status: number; body?: unknown }
+  | { status: number; file: string; contentType: string }
+  | { networkError: string };
 
 /** A fake `fetch` with the requests it received. */
 export interface FakeFetch {
@@ -33,7 +42,11 @@ export function fakeFetch(...answers: FakeAnswer[]): FakeFetch {
       method: init.method ?? 'GET',
       url: new URL(input),
       headers: Object.fromEntries(headers.entries()),
-      body: typeof init.body === 'string' ? JSON.parse(init.body) : undefined,
+      body:
+        headers.get('content-type') === 'application/json' && typeof init.body === 'string'
+          ? JSON.parse(init.body)
+          : undefined,
+      rawBody: init.body,
     });
     const answer = queue.shift();
     if (answer === undefined) {
@@ -41,6 +54,14 @@ export function fakeFetch(...answers: FakeAnswer[]): FakeFetch {
     }
     if ('networkError' in answer) {
       return Promise.reject(new TypeError(answer.networkError));
+    }
+    if ('file' in answer) {
+      return Promise.resolve(
+        new Response(answer.file, {
+          status: answer.status,
+          headers: { 'Content-Type': answer.contentType },
+        }),
+      );
     }
     const text = answer.body === undefined ? null : JSON.stringify(answer.body);
     return Promise.resolve(new Response(text, { status: answer.status }));

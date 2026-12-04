@@ -101,3 +101,51 @@ describe('the SDK against a running stack', () => {
     expect((await alice.auth.getSession()).data).toBeNull();
   });
 });
+
+describe('storage against a running stack', () => {
+  const service = createClient({ url, apiKey: serviceRoleKey });
+  // Unique per run, since buckets outlive the test when an assertion fails before cleanup.
+  const bucket = `sdk-${randomUUID().slice(0, 8)}`;
+
+  beforeAll(async () => {
+    const { error } = await service.storage.createBucket(bucket, { public: true });
+    expect(error).toBeNull();
+  });
+
+  it('uploads, downloads and lists a file', async () => {
+    const uploaded = await service.storage
+      .from(bucket)
+      .upload('docs/hello.txt', 'bonjour', { contentType: 'text/plain' });
+    const downloaded = await service.storage.from(bucket).download('docs/hello.txt');
+    const listed = await service.storage.from(bucket).list({ prefix: 'docs/' });
+
+    expect(uploaded.data?.size).toBe(7);
+    expect(await downloaded.data?.text()).toBe('bonjour');
+    expect(listed.data?.map((object) => object.name)).toEqual(['docs/hello.txt']);
+  });
+
+  it('serves files of a public bucket from their public URL without a key', async () => {
+    const { data: publicUrl } = service.storage.from(bucket).getPublicUrl('docs/hello.txt');
+
+    const response = await fetch(publicUrl ?? '');
+
+    expect(response.status).toBe(200);
+    expect(await response.text()).toBe('bonjour');
+  });
+
+  it('refuses uploads from anonymous callers without a policy', async () => {
+    const anonymous = createClient({ url, apiKey: anonKey });
+
+    const { error } = await anonymous.storage.from(bucket).upload('intruder.txt', 'x');
+
+    expect(error?.status).toBe(403);
+  });
+
+  it('removes the file, then the empty bucket', async () => {
+    const removed = await service.storage.from(bucket).remove('docs/hello.txt');
+    const deleted = await service.storage.deleteBucket(bucket);
+
+    expect(removed.error).toBeNull();
+    expect(deleted.error).toBeNull();
+  });
+});

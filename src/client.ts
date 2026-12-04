@@ -1,13 +1,14 @@
 /**
- * Entry point of the Baseveo client: validates the project settings once and wires the auth and
- * rest parts to the same transport, so table requests carry the signed-in user's token.
+ * Entry point of the Baseveo client: validates the project settings once and wires auth, rest
+ * and storage to the same transport, so their requests carry the signed-in user's token.
  * @module
  */
 import { z } from 'zod';
 
 import { AuthClient, type SessionStorage } from './auth.js';
-import { failure, Transport, type Fetch } from './http.js';
+import { failure, Transport, type Fetch, type Request, type Result } from './http.js';
 import { anyRowSchema, QueryBuilder, type Send } from './rest.js';
+import { StorageClient, type Download } from './storage.js';
 
 const clientOptionsSchema = z.object({
   url: z.url(),
@@ -41,6 +42,8 @@ export interface BaseveoClient {
    */
   from(table: string): QueryBuilder<Record<string, unknown>>;
   from<Row>(table: string, rowSchema: z.ZodType<Row>): QueryBuilder<Row>;
+  /** Buckets and files. */
+  readonly storage: StorageClient;
 }
 
 /**
@@ -62,16 +65,21 @@ export function createClient(options: ClientOptions): BaseveoClient {
     settings.storageKey ?? `baseveo-session-${new URL(url).host}`,
   );
 
-  const sendAsCaller: Send = async (request) => {
+  /** Runs perform with the signed-in user's token, or with the API key's role when signed out. */
+  async function asCaller<T>(
+    request: Request,
+    perform: (request: Request) => Promise<Result<T>>,
+  ): Promise<Result<T>> {
     const token = await auth.accessToken();
     if (token.error !== null) {
       // Sending without the token would run the request as anonymous and hide the real cause.
       return failure(token.error);
     }
-    return transport.send(
-      token.data === undefined ? request : { ...request, accessToken: token.data },
-    );
-  };
+    return perform(token.data === undefined ? request : { ...request, accessToken: token.data });
+  }
+  const sendAsCaller: Send = (request) => asCaller(request, (prepared) => transport.send(prepared));
+  const downloadAsCaller: Download = (request) =>
+    asCaller(request, (prepared) => transport.download(prepared));
 
   function from(table: string): QueryBuilder<Record<string, unknown>>;
   function from<Row>(table: string, rowSchema: z.ZodType<Row>): QueryBuilder<Row>;
@@ -84,5 +92,5 @@ export function createClient(options: ClientOptions): BaseveoClient {
       : new QueryBuilder(table, sendAsCaller, rowSchema);
   }
 
-  return { url, auth, from };
+  return { url, auth, from, storage: new StorageClient(url, sendAsCaller, downloadAsCaller) };
 }
