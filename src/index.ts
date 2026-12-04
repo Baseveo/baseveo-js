@@ -1,1 +1,1 @@
-export { createClient, type BaseforgeClient, type ClientOptions } from './client.js';
+export { createClient, type BaseveoClient, type ClientOptions } from './client.js';

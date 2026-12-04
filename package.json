@@ -1,7 +1,7 @@
 {
-  "name": "@baseforge/baseforge-js",
+  "name": "@baseveo/baseveo-js",
   "version": "0.0.0",
-  "description": "Client SDK for Baseforge",
+  "description": "Client SDK for Baseveo",
   "type": "module",
   "main": "./dist/index.js",
   "types": "./dist/index.d.ts",

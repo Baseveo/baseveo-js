@@ -5,15 +5,15 @@ import { createClient } from './client.js';
 
 describe('createClient', () => {
   it('drops the trailing slash from the project URL', () => {
-    const options = { url: 'https://demo.baseforge.dev/', apiKey: 'public-key' };
+    const options = { url: 'https://demo.baseveo.dev/', apiKey: 'public-key' };
 
     const client = createClient(options);
 
-    expect(client.url).toBe('https://demo.baseforge.dev');
+    expect(client.url).toBe('https://demo.baseveo.dev');
   });
 
   it('sends the API key both as apikey and as bearer token', () => {
-    const options = { url: 'https://demo.baseforge.dev', apiKey: 'public-key' };
+    const options = { url: 'https://demo.baseveo.dev', apiKey: 'public-key' };
 
     const client = createClient(options);
 
@@ -29,7 +29,7 @@ describe('createClient', () => {
   });
 
   it('rejects an empty API key', () => {
-    const options = { url: 'https://demo.baseforge.dev', apiKey: '' };
+    const options = { url: 'https://demo.baseveo.dev', apiKey: '' };
 
     const create = () => createClient(options);
 

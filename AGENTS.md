@@ -1,6 +1,6 @@
-# baseforge-js
+# baseveo-js
 
-SDK client TypeScript de Baseforge. Il ne parle qu'au gateway (`baseforge-gateway`), jamais directement aux services.
+SDK client TypeScript de Baseveo. Il ne parle qu'au gateway (`baseveo-gateway`), jamais directement aux services.
 
 ## Commandes
 

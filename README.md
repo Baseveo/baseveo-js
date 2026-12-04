@@ -1,11 +1,11 @@
-# baseforge-js
+# baseveo-js
 
-SDK client TypeScript de Baseforge, publié sur npm sous `@baseforge/baseforge-js`.
+SDK client TypeScript de Baseveo, publié sur npm sous `@baseveo/baseveo-js`.
 
 ```ts
-import { createClient } from '@baseforge/baseforge-js';
+import { createClient } from '@baseveo/baseveo-js';
 
-const baseforge = createClient({ url: 'https://<projet>.baseforge.dev', apiKey: '<clé publique>' });
+const baseveo = createClient({ url: 'https://<projet>.baseveo.dev', apiKey: '<clé publique>' });
 ```
 
 ## Vérifier
