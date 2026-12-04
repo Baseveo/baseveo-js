@@ -1,24 +1,46 @@
 /**
- * Entry point of the Baseveo client: validates the project settings once so that
- * every later call can rely on a well-formed URL and key.
+ * Entry point of the Baseveo client: validates the project settings once and wires the auth and
+ * rest parts to the same transport, so table requests carry the signed-in user's token.
  * @module
  */
 import { z } from 'zod';
 
+import { AuthClient, type SessionStorage } from './auth.js';
+import { failure, Transport, type Fetch } from './http.js';
+import { anyRowSchema, QueryBuilder, type Send } from './rest.js';
+
 const clientOptionsSchema = z.object({
   url: z.url(),
   apiKey: z.string().min(1, 'apiKey must not be empty'),
+  storageKey: z.string().min(1).optional(),
 });
 
 /** Settings needed to reach a Baseveo project. */
-export type ClientOptions = z.input<typeof clientOptionsSchema>;
+export interface ClientOptions {
+  /** Project URL: the gateway's address. */
+  url: string;
+  /** The project's anon key in apps; the service role key only on servers. */
+  apiKey: string;
+  /** Where to keep the session between loads, such as `localStorage`. In memory by default. */
+  storage?: SessionStorage;
+  /** Key of the session in `storage`. Defaults to one per project host. */
+  storageKey?: string;
+  /** `fetch` to use; the global one by default. */
+  fetch?: Fetch;
+}
 
 /** A configured client for one Baseveo project. */
 export interface BaseveoClient {
   /** Project URL without a trailing slash, so paths can be appended directly. */
   readonly url: string;
-  /** Headers every request to the gateway must carry. */
-  readonly headers: Readonly<Record<string, string>>;
+  /** Sign-up, sign-in and the current session. */
+  readonly auth: AuthClient;
+  /**
+   * Starts a request on a table. Rows are plain objects; pass a zod schema to check them and
+   * get them typed.
+   */
+  from(table: string): QueryBuilder<Record<string, unknown>>;
+  from<Row>(table: string, rowSchema: z.ZodType<Row>): QueryBuilder<Row>;
 }
 
 /**
@@ -26,9 +48,41 @@ export interface BaseveoClient {
  * @throws {z.ZodError} when the URL is invalid or the API key is empty.
  */
 export function createClient(options: ClientOptions): BaseveoClient {
-  const { url, apiKey } = clientOptionsSchema.parse(options);
-  return {
-    url: url.replace(/\/+$/, ''),
-    headers: { apikey: apiKey, Authorization: `Bearer ${apiKey}` },
+  const settings = clientOptionsSchema.parse({
+    url: options.url,
+    apiKey: options.apiKey,
+    storageKey: options.storageKey,
+  });
+  const url = settings.url.replace(/\/+$/, '');
+  const fetch: Fetch = options.fetch ?? ((input, init) => globalThis.fetch(input, init));
+  const transport = new Transport(url, settings.apiKey, fetch);
+  const auth = new AuthClient(
+    transport,
+    options.storage,
+    settings.storageKey ?? `baseveo-session-${new URL(url).host}`,
+  );
+
+  const sendAsCaller: Send = async (request) => {
+    const token = await auth.accessToken();
+    if (token.error !== null) {
+      // Sending without the token would run the request as anonymous and hide the real cause.
+      return failure(token.error);
+    }
+    return transport.send(
+      token.data === undefined ? request : { ...request, accessToken: token.data },
+    );
   };
+
+  function from(table: string): QueryBuilder<Record<string, unknown>>;
+  function from<Row>(table: string, rowSchema: z.ZodType<Row>): QueryBuilder<Row>;
+  function from<Row>(
+    table: string,
+    rowSchema?: z.ZodType<Row>,
+  ): QueryBuilder<Row> | QueryBuilder<Record<string, unknown>> {
+    return rowSchema === undefined
+      ? new QueryBuilder(table, sendAsCaller, anyRowSchema)
+      : new QueryBuilder(table, sendAsCaller, rowSchema);
+  }
+
+  return { url, auth, from };
 }

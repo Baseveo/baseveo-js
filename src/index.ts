@@ -1,1 +1,22 @@
+/**
+ * Baseveo client SDK.
+ * @module
+ */
 export { createClient, type BaseveoClient, type ClientOptions } from './client.js';
+export {
+  AuthClient,
+  type AuthEvent,
+  type AuthListener,
+  type Credentials,
+  type Session,
+  type SessionStorage,
+  type User,
+} from './auth.js';
+export {
+  QueryBuilder,
+  type ComparisonOperator,
+  type FilterValue,
+  type IsValue,
+  type RowInput,
+} from './rest.js';
+export { BaseveoError, type Fetch, type Result } from './http.js';

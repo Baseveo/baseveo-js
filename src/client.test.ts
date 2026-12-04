@@ -2,6 +2,9 @@ import { describe, expect, it } from 'vitest';
 import { ZodError } from 'zod';
 
 import { createClient } from './client.js';
+import { fakeFetch, sessionBody } from './test-support/fake-fetch.js';
+
+const farFuture = 4_102_444_800; // 2100-01-01, so the session never needs a refresh here.
 
 describe('createClient', () => {
   it('drops the trailing slash from the project URL', () => {
@@ -10,14 +13,6 @@ describe('createClient', () => {
     const client = createClient(options);
 
     expect(client.url).toBe('https://demo.baseveo.dev');
-  });
-
-  it('sends the API key both as apikey and as bearer token', () => {
-    const options = { url: 'https://demo.baseveo.dev', apiKey: 'public-key' };
-
-    const client = createClient(options);
-
-    expect(client.headers).toEqual({ apikey: 'public-key', Authorization: 'Bearer public-key' });
   });
 
   it('rejects a project URL that is not a URL', () => {
@@ -34,5 +29,64 @@ describe('createClient', () => {
     const create = () => createClient(options);
 
     expect(create).toThrow(ZodError);
+  });
+});
+
+describe('table requests', () => {
+  it('run with the API key when nobody is signed in', async () => {
+    const server = fakeFetch({ status: 200, body: [] });
+    const client = createClient({
+      url: 'https://demo.baseveo.dev',
+      apiKey: 'public-key',
+      fetch: server.fetch,
+    });
+
+    await client.from('todos').select();
+
+    expect(server.sent[0]?.headers).toMatchObject({
+      apikey: 'public-key',
+      authorization: 'Bearer public-key',
+    });
+  });
+
+  it("run with the signed-in user's access token", async () => {
+    const server = fakeFetch(
+      { status: 200, body: sessionBody('alice-token', 'alice-refresh', farFuture) },
+      { status: 200, body: [] },
+    );
+    const client = createClient({
+      url: 'https://demo.baseveo.dev',
+      apiKey: 'public-key',
+      fetch: server.fetch,
+    });
+    await client.auth.signInWithPassword({ email: 'alice@example.com', password: 'correct horse' });
+
+    await client.from('todos').select();
+
+    expect(server.sent[1]?.headers).toMatchObject({
+      apikey: 'public-key',
+      authorization: 'Bearer alice-token',
+    });
+  });
+
+  it('are not sent anonymously when the session cannot be renewed', async () => {
+    const server = fakeFetch(
+      { status: 200, body: sessionBody('alice-token', 'alice-refresh', 0) },
+      { networkError: 'offline' },
+    );
+    const client = createClient({
+      url: 'https://demo.baseveo.dev',
+      apiKey: 'public-key',
+      fetch: server.fetch,
+    });
+    await client.auth.signInWithPassword({ email: 'alice@example.com', password: 'correct horse' });
+
+    const { error } = await client.from('todos').select();
+
+    expect(error?.code).toBe('network_error');
+    expect(server.sent.map((request) => request.url.pathname)).toEqual([
+      '/auth/v1/token',
+      '/auth/v1/token',
+    ]);
   });
 });

@@ -1,15 +1,32 @@
 # baseveo-js
 
-SDK client TypeScript de Baseveo. Il ne parle qu'au gateway (`baseveo-gateway`), jamais directement aux services.
+SDK client TypeScript de Baseveo. Il ne parle qu'au gateway (`baseveo-gateway`), jamais directement aux services. Usage dans `README.md`.
 
 ## Commandes
 
 - `pnpm test`, `pnpm lint`, `pnpm typecheck`, `pnpm format`
 - `pnpm check` : tout, à lancer avant de rendre une modification
+- `pnpm test:integration` : contre une pile lancée (`baseveo-infra`), variables dans `README.md`
+
+## Structure
+
+- `src/http.ts` : transport (en-têtes `apikey` et `Authorization`), `BaseveoError`, type `Result`
+- `src/auth.ts` : session, renouvellement du jeton, stockage
+- `src/rest.ts` : `QueryBuilder`, qui écrit la syntaxe de requête de `baseveo-rest`
+- `src/client.ts` : `createClient`, relie auth et rest
+- `src/test-support/` : faux `fetch` des tests, exclu de la compilation
+
+## Règles à ne pas casser
+
+- Les erreurs du serveur et du réseau sont renvoyées dans `{ data, error }`, jamais levées. Seules les options invalides de `createClient` lèvent (ZodError).
+- Toute réponse du serveur et toute session stockée passent par un schéma zod avant d'être utilisées.
+- Une requête sur une table dont le jeton n'a pas pu être renouvelé échoue : elle ne part jamais en anonyme à la place.
+- Un seul refresh en vol à la fois : le serveur révoque la session si un refresh token sert deux fois.
 
 ## Conventions
 
 - ES modules, `strict`, jamais `any` ni `@ts-ignore`. Entrées externes validées avec zod.
-- Un fichier par domaine (`client.ts`, puis `auth.ts`, `rest.ts`, `storage.ts`, `realtime.ts`), réexporté par `index.ts`.
+- Un fichier par domaine (`auth.ts`, `rest.ts`, puis `storage.ts`, `realtime.ts`), réexporté par `index.ts`.
+- Les champs des réponses gardent les noms du serveur (`access_token`, `expires_at`) : pas de conversion.
 - JSDoc sur tout ce qui est exporté.
-- Tests Vitest à côté du code (`*.test.ts`), Arrange-Act-Assert, sans réseau.
+- Tests Vitest à côté du code (`*.test.ts`), Arrange-Act-Assert, sans réseau, horloge simulée. Tests d'intégration dans `*.integration.test.ts`.
