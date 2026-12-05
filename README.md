@@ -90,6 +90,10 @@ Le type envoyé est celui du `Blob`, `text/plain` pour du texte, sinon binaire ;
 
 Les buckets se gèrent avec la clé `service_role`, côté serveur : `storage.createBucket('photos', { public: false })`, `listBuckets()`, `deleteBucket('photos')`. Qui lit et écrit quels fichiers se décide par des politiques sur `storage.objects` (voir `baseveo-storage/README.md`).
 
+## Types générés
+
+`baseveo gen types -o src/database.ts` (voir `baseveo-cli`) écrit un schéma zod par table et vue : `baseveo.from('todos', todosRow)` vérifie et type les lignes.
+
 ## Temps réel
 
 ```ts
@@ -131,3 +135,7 @@ BASEVEO_URL=http://localhost:8000 BASEVEO_ANON_KEY="$ANON_KEY" BASEVEO_SERVICE_R
 - Relations imbriquées, filtres `or`, upsert, comptage, appels `/rpc` : en attente de `baseveo-rest`.
 - Synchronisation de la session entre onglets : deux onglets qui renouvellent en même temps réutilisent le même refresh token, et le serveur révoque alors la session.
 - Une valeur de liste `in` ne peut pas contenir de guillemet double, et `like` ne peut pas chercher un `*` littéral : la syntaxe du service n'a pas d'échappement.
+
+## Licence
+
+Apache-2.0, voir `LICENSE`. Contributions signées avec `git commit -s` (DCO), voir `baseveo-docs/CONTRIBUTING.md`.

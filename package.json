@@ -2,6 +2,7 @@
   "name": "@baseveo/baseveo-js",
   "version": "0.0.0",
   "description": "Client SDK for Baseveo",
+  "license": "Apache-2.0",
   "type": "module",
   "main": "./dist/index.js",
   "types": "./dist/index.d.ts",
