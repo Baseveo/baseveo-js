@@ -9,6 +9,7 @@ import { AuthClient, type SessionStorage } from './auth.js';
 import { failure, Transport, type Fetch, type Request, type Result } from './http.js';
 import { anyRowSchema, QueryBuilder, type Send } from './rest.js';
 import { openWebSocket, RealtimeClient, type OpenSocket } from './realtime.js';
+import { callFunction, type FunctionArguments, type FunctionDefinition } from './rpc.js';
 import { StorageClient, type Download } from './storage.js';
 
 const clientOptionsSchema = z.object({
@@ -45,6 +46,20 @@ export interface BaseveoClient {
    */
   from(table: string): QueryBuilder<Record<string, unknown>>;
   from<Row>(table: string, rowSchema: z.ZodType<Row>): QueryBuilder<Row>;
+  /**
+   * Calls a Postgres function with named arguments. Pass a zod schema to check the result and
+   * get it typed, or a definition written by `baseveo gen types` to type the arguments too.
+   */
+  rpc(name: string, functionArguments?: FunctionArguments): Promise<Result<unknown>>;
+  rpc<Output>(
+    name: string,
+    functionArguments: FunctionArguments,
+    resultSchema: z.ZodType<Output>,
+  ): Promise<Result<Output>>;
+  rpc<Arguments extends FunctionArguments, Output>(
+    definition: FunctionDefinition<Arguments, Output>,
+    functionArguments: Arguments,
+  ): Promise<Result<Output>>;
   /** Buckets and files. */
   readonly storage: StorageClient;
   /** Row changes pushed as they are committed. */
@@ -97,10 +112,32 @@ export function createClient(options: ClientOptions): BaseveoClient {
       : new QueryBuilder(table, sendAsCaller, rowSchema);
   }
 
+  function rpc(name: string, functionArguments?: FunctionArguments): Promise<Result<unknown>>;
+  function rpc<Output>(
+    name: string,
+    functionArguments: FunctionArguments,
+    resultSchema: z.ZodType<Output>,
+  ): Promise<Result<Output>>;
+  function rpc<Arguments extends FunctionArguments, Output>(
+    definition: FunctionDefinition<Arguments, Output>,
+    functionArguments: Arguments,
+  ): Promise<Result<Output>>;
+  function rpc<Output>(
+    target: string | FunctionDefinition<FunctionArguments, Output>,
+    functionArguments: FunctionArguments = {},
+    resultSchema?: z.ZodType<Output>,
+  ): Promise<Result<unknown>> {
+    if (typeof target !== 'string') {
+      return callFunction(sendAsCaller, target.name, functionArguments, target.returns);
+    }
+    return callFunction(sendAsCaller, target, functionArguments, resultSchema ?? z.unknown());
+  }
+
   return {
     url,
     auth,
     from,
+    rpc,
     storage: new StorageClient(url, sendAsCaller, downloadAsCaller),
     realtime: new RealtimeClient(url, settings.apiKey, auth, options.openSocket ?? openWebSocket),
   };

@@ -72,6 +72,16 @@ const todo = z.object({ id: z.number(), title: z.string() });
 const { data } = await baseveo.from('todos', todo).select('id,title'); // data: { id: number; title: string }[] | null
 ```
 
+## Fonctions
+
+```ts
+const { data } = await baseveo.rpc('add_todo', { title: 'lait' }); // data: unknown
+const { data: total } = await baseveo.rpc('count_todos', {}, z.number()); // vérifié et typé
+const { data: todo } = await baseveo.rpc(addTodoFunction, { title: 'lait' }); // définition générée
+```
+
+`rpc` appelle une fonction Postgres par `POST /rest/v1/rpc/{nom}` avec ses arguments nommés. Une fonction qui renvoie un ensemble répond un tableau, une fonction `void` répond `null`. Une définition écrite par `baseveo gen types` type les arguments et le résultat, et vérifie le résultat. Les droits sont ceux de l'utilisateur connecté : voir `baseveo-rest/README.md` pour accorder `EXECUTE`.
+
 ## Fichiers
 
 ```ts
@@ -92,7 +102,7 @@ Les buckets se gèrent avec la clé `service_role`, côté serveur : `storage.cr
 
 ## Types générés
 
-`baseveo gen types -o src/database.ts` (voir `baseveo-cli`) écrit un schéma zod par table et vue : `baseveo.from('todos', todosRow)` vérifie et type les lignes.
+`baseveo gen types -o src/database.ts` (voir `baseveo-cli`) écrit un schéma zod par table et vue, et une définition par fonction : `baseveo.from('todos', todosRow)` vérifie et type les lignes, `baseveo.rpc(addTodoFunction, { title })` les arguments et le résultat.
 
 ## Temps réel
 
@@ -132,7 +142,7 @@ BASEVEO_URL=http://localhost:8000 BASEVEO_ANON_KEY="$ANON_KEY" BASEVEO_SERVICE_R
 ## Pas encore fait
 
 - Broadcast et présence, en attente du service. Envoi en plusieurs parties et suivi de progression pour les gros fichiers.
-- Relations imbriquées, filtres `or`, upsert, comptage, appels `/rpc` : en attente de `baseveo-rest`.
+- Relations imbriquées, filtres `or`, upsert, comptage, appels `/rpc` en `GET` : en attente de `baseveo-rest`.
 - Synchronisation de la session entre onglets : deux onglets qui renouvellent en même temps réutilisent le même refresh token, et le serveur révoque alors la session.
 - Une valeur de liste `in` ne peut pas contenir de guillemet double, et `like` ne peut pas chercher un `*` littéral : la syntaxe du service n'a pas d'échappement.
 

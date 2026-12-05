@@ -19,6 +19,7 @@ export {
   type IsValue,
   type RowInput,
 } from './rest.js';
+export { type FunctionArguments, type FunctionDefinition } from './rpc.js';
 export {
   BucketClient,
   StorageClient,
