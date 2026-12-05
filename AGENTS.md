@@ -7,6 +7,7 @@ SDK client TypeScript de Baseveo. Il ne parle qu'au gateway (`baseveo-gateway`),
 - `pnpm test`, `pnpm lint`, `pnpm typecheck`, `pnpm format`
 - `pnpm check` : tout, à lancer avant de rendre une modification
 - `pnpm test:integration` : contre une pile lancée (`baseveo-infra`), variables dans `README.md`
+- CI (`.github/workflows/check.yml`, à chaque push sur `main` et pull request) : `pnpm check` ; `pnpm test:integration` n'y tourne pas, faute de pile lancée
 
 ## Structure
 
