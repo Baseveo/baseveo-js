@@ -248,6 +248,37 @@ describe('server messages', () => {
     expect(server.closedByClient).toBe(1);
   });
 
+  it('keep the details of a refused subscription', async () => {
+    const server = fakeServer();
+    const onStatus = vi.fn<(status: SubscriptionStatus) => void>();
+    const realtime = new RealtimeClient(
+      url,
+      'key',
+      fakeAuth(success(undefined)),
+      server.openSocket,
+    );
+    realtime.subscribe({ table: 'notes', filter: 'titel=eq.1' }, { onChange: vi.fn(), onStatus });
+    await opened(server);
+
+    server.push({
+      type: 'error',
+      id: '1',
+      code: 'invalid_filter',
+      reason: 'unknown_column',
+      message: 'table "notes" has no column "titel"',
+      parameter: 'filter',
+      expected: ['id', 'title'],
+    });
+
+    expect(onStatus.mock.lastCall?.[0]).toMatchObject({
+      status: 'error',
+      error: {
+        code: 'invalid_filter',
+        details: { reason: 'unknown_column', parameter: 'filter', expected: ['id', 'title'] },
+      },
+    });
+  });
+
   it('answer an expired token with a fresh one', async () => {
     const server = fakeServer();
     const auth = fakeAuth(success('old-token'));

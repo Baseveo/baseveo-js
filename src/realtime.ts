@@ -6,7 +6,7 @@
 import { z } from 'zod';
 
 import type { AuthListener } from './auth.js';
-import { BaseveoError, type Result } from './http.js';
+import { BaseveoError, detailsFrom, type ErrorDetails, type Result } from './http.js';
 
 /** Kinds of change a subscription can ask for; `*` is all of them. */
 export type RealtimeEvent = 'INSERT' | 'UPDATE' | 'DELETE' | '*';
@@ -269,14 +269,14 @@ export class RealtimeClient {
         this.#subscriptions.get(message.id)?.report({ status: 'subscribed' });
         return;
       case 'error':
-        this.#receiveError(message.code, message.message, message.id);
+        this.#receiveError(message.code, message.message, message.id, detailsFrom(decoded, false));
         return;
       default:
         return;
     }
   }
 
-  #receiveError(code: string, text: string, id: string | undefined): void {
+  #receiveError(code: string, text: string, id: string | undefined, details: ErrorDetails): void {
     if (code === 'token_expired') {
       // accessToken renews the session, and the new token restores the user's rights.
       void this.#sendToken();
@@ -286,7 +286,7 @@ export class RealtimeClient {
       this.#reportAll({ status: 'missed' });
       return;
     }
-    const error = new BaseveoError(0, code, text);
+    const error = new BaseveoError(0, code, text, details);
     if (id === undefined) {
       this.#reportAll({ status: 'error', error });
       return;

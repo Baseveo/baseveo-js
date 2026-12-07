@@ -11,7 +11,7 @@ SDK client TypeScript de Baseveo. Il ne parle qu'au gateway (`baseveo-gateway`),
 
 ## Structure
 
-- `src/http.ts` : transport (en-têtes `apikey` et `Authorization`, corps JSON ou fichier, réponse JSON ou Blob), `BaseveoError`, type `Result`
+- `src/http.ts` : transport (en-têtes `apikey` et `Authorization`, corps JSON ou fichier, réponse JSON ou Blob), `BaseveoError` et ses `details` (décision 0016), type `Result`
 - `src/auth.ts` : session, renouvellement du jeton, stockage
 - `src/rest.ts` : `QueryBuilder`, qui écrit la syntaxe de requête de `baseveo-rest`
 - `src/storage.ts` : buckets et fichiers ; les chemins sont échappés segment par segment et `.` ou `..` refusés, que le parseur d'URL résoudrait
@@ -31,6 +31,6 @@ SDK client TypeScript de Baseveo. Il ne parle qu'au gateway (`baseveo-gateway`),
 
 - ES modules, `strict`, jamais `any` ni `@ts-ignore`. Entrées externes validées avec zod.
 - Un fichier par domaine (`auth.ts`, `rest.ts`, `storage.ts`, puis `realtime.ts`), réexporté par `index.ts`.
-- Les champs des réponses gardent les noms du serveur (`access_token`, `expires_at`) : pas de conversion.
+- Les champs des réponses gardent les noms du serveur (`access_token`, `expires_at`) : pas de conversion. Seule exception : le SQLSTATE, envoyé sous `code`, devient `details.sqlState`, car `code` est le nom de l'erreur dans `BaseveoError`.
 - JSDoc sur tout ce qui est exporté.
 - Tests Vitest à côté du code (`*.test.ts`), Arrange-Act-Assert, sans réseau, horloge simulée. Tests d'intégration dans `*.integration.test.ts`.

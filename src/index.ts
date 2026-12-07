@@ -39,4 +39,4 @@ export {
   type SubscriptionCallbacks,
   type SubscriptionStatus,
 } from './realtime.js';
-export { BaseveoError, type Fetch, type Result } from './http.js';
+export { BaseveoError, type ErrorDetails, type Fetch, type Result } from './http.js';

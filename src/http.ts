@@ -5,19 +5,98 @@
  */
 import { z } from 'zod';
 
+/**
+ * What the server says about an error beyond its code and message (decision 0016 of
+ * baseveo-docs). Every field is present only when the server sent it; the services' READMEs list
+ * which reasons each one gives.
+ */
+export interface ErrorDetails {
+  /** The precise case, in snake_case, such as `unknown_column` or `token_expired`. */
+  reason?: string;
+  /** The part of the request at fault: a query parameter, a body field, a header or `body`. */
+  parameter?: string;
+  /** The 1-based character of the parameter, body or SQL script where reading failed. */
+  position?: number;
+  /** The values that would have been accepted. */
+  expected?: readonly string[];
+  /** The accepted value closest to what was sent. */
+  suggestion?: string;
+  /**
+   * The SQLSTATE of a Postgres error, such as `23505`. The server sends it as `code`, which the
+   * client already uses for the error's own name.
+   */
+  sqlState?: string;
+  /** Postgres's detail, sent only to the service role or for a `RAISE EXCEPTION`. */
+  detail?: string;
+  hint?: string;
+  table?: string;
+  column?: string;
+  constraint?: string;
+  /** The columns of the constraint at fault. */
+  columns?: readonly string[];
+}
+
 /** An error returned by Baseveo, or raised by the client when it could not get an answer. */
 export class BaseveoError extends Error {
   /** HTTP status of the response, or 0 when no response arrived. */
   readonly status: number;
   /** Stable machine-readable code, such as `invalid_grant` or `permission_denied`. */
   readonly code: string;
+  /** The server's details about the error; empty for errors raised by the client. */
+  readonly details: ErrorDetails;
 
-  constructor(status: number, code: string, message: string) {
+  constructor(status: number, code: string, message: string, details: ErrorDetails = {}) {
     super(message);
     this.name = 'BaseveoError';
     this.status = status;
     this.code = code;
+    this.details = details;
   }
+}
+
+// A detail of an unexpected type is dropped rather than failing the whole error: the code and
+// message still tell the caller what went wrong.
+const lenientString = z.string().optional().catch(undefined);
+const lenientStrings = z.array(z.string()).optional().catch(undefined);
+
+const detailsSchema = z.object({
+  reason: lenientString,
+  parameter: lenientString,
+  position: z.number().int().positive().optional().catch(undefined),
+  expected: lenientStrings,
+  suggestion: lenientString,
+  detail: lenientString,
+  hint: lenientString,
+  table: lenientString,
+  column: lenientString,
+  constraint: lenientString,
+  columns: lenientStrings,
+});
+
+/**
+ * Reads the optional fields of an error body or realtime error message. `sqlState` is read from
+ * `code` only when the caller says `code` holds one: in realtime messages it is the error's name.
+ */
+export function detailsFrom(body: unknown, codeIsSqlState: boolean): ErrorDetails {
+  const parsed = detailsSchema.safeParse(body);
+  if (!parsed.success) {
+    return {};
+  }
+  const details: ErrorDetails = {};
+  for (const [name, value] of Object.entries(parsed.data)) {
+    if (value !== undefined) {
+      Object.assign(details, { [name]: value });
+    }
+  }
+  if (codeIsSqlState) {
+    const sqlState = lenientString.parse(
+      typeof body === 'object' && body !== null && 'code' in body ? body.code : undefined,
+    );
+    if (sqlState !== undefined) {
+      details.sqlState = sqlState;
+    }
+  }
+  return details;
 }
 
 /**
@@ -165,7 +244,7 @@ export class Transport {
 function errorFrom(status: number, body: unknown, text: string): BaseveoError {
   const parsed = errorBodySchema.safeParse(body);
   return parsed.success
-    ? new BaseveoError(status, parsed.data.error, parsed.data.message)
+    ? new BaseveoError(status, parsed.data.error, parsed.data.message, detailsFrom(body, true))
     : new BaseveoError(status, `http_${String(status)}`, text);
 }
 

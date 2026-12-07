@@ -47,6 +47,88 @@ describe('Transport', () => {
     expect(error?.status).toBe(403);
   });
 
+  it('keeps the details of a detailed error', async () => {
+    const server = fakeFetch({
+      status: 400,
+      body: {
+        error: 'invalid_query',
+        reason: 'unknown_column',
+        message: 'unknown column "titel"',
+        parameter: 'select',
+        position: 3,
+        expected: ['id', 'title'],
+        suggestion: 'title',
+      },
+    });
+    const transport = new Transport('https://demo.baseveo.dev', 'public-key', server.fetch);
+
+    const { error } = await transport.send({ method: 'GET', path: '/rest/v1/todos' });
+
+    expect(error?.code).toBe('invalid_query');
+    expect(error?.details).toEqual({
+      reason: 'unknown_column',
+      parameter: 'select',
+      position: 3,
+      expected: ['id', 'title'],
+      suggestion: 'title',
+    });
+  });
+
+  it("names the Postgres SQLSTATE sqlState, since code is the error's own name", async () => {
+    const server = fakeFetch({
+      status: 409,
+      body: {
+        error: 'conflict',
+        code: '23505',
+        reason: 'unique_violation',
+        message: 'duplicate key value violates unique constraint "todos_pkey"',
+        detail: 'Key (id)=(1) already exists.',
+        hint: 'use upsert',
+        table: 'todos',
+        column: 'id',
+        constraint: 'todos_pkey',
+        columns: ['id'],
+      },
+    });
+    const transport = new Transport('https://demo.baseveo.dev', 'public-key', server.fetch);
+
+    const { error } = await transport.send({ method: 'POST', path: '/rest/v1/todos', body: {} });
+
+    expect(error?.code).toBe('conflict');
+    expect(error?.details).toEqual({
+      sqlState: '23505',
+      reason: 'unique_violation',
+      detail: 'Key (id)=(1) already exists.',
+      hint: 'use upsert',
+      table: 'todos',
+      column: 'id',
+      constraint: 'todos_pkey',
+      columns: ['id'],
+    });
+  });
+
+  it('drops a detail of the wrong type but keeps the error', async () => {
+    const server = fakeFetch({
+      status: 400,
+      body: { error: 'invalid_input', message: 'bad', reason: 7, parameter: 'limit' },
+    });
+    const transport = new Transport('https://demo.baseveo.dev', 'public-key', server.fetch);
+
+    const { error } = await transport.send({ method: 'GET', path: '/storage/v1/list/a' });
+
+    expect(error?.code).toBe('invalid_input');
+    expect(error?.details).toEqual({ parameter: 'limit' });
+  });
+
+  it('gives errors without details an empty details object', async () => {
+    const server = fakeFetch({ status: 404, body: { error: 'not_found', message: 'gone' } });
+    const transport = new Transport('https://demo.baseveo.dev', 'public-key', server.fetch);
+
+    const { error } = await transport.send({ method: 'GET', path: '/rest/v1/todos' });
+
+    expect(error?.details).toEqual({});
+  });
+
   it('reports an error without the usual shape by its status', async () => {
     const server = fakeFetch({ status: 500, body: { unexpected: true } });
     const transport = new Transport('https://demo.baseveo.dev', 'public-key', server.fetch);
