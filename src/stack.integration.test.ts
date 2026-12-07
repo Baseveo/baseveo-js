@@ -249,11 +249,69 @@ describe('storage against a running stack', () => {
     expect(error?.status).toBe(403);
   });
 
-  it('removes the file, then the empty bucket', async () => {
-    const removed = await service.storage.from(bucket).remove('docs/hello.txt');
+  it('serves a signed URL without a key until the file is replaced', async () => {
+    const files = service.storage.from(bucket);
+    const { data: signed } = await files.createSignedUrl('docs/hello.txt', 60);
+
+    const before = await fetch(signed?.signedUrl ?? '');
+    await files.upload('docs/hello.txt', 'salut', { contentType: 'text/plain', upsert: true });
+    const after = await fetch(signed?.signedUrl ?? '');
+
+    expect(await before.text()).toBe('bonjour');
+    expect(after.status).toBe(404);
+  });
+
+  it('lets anyone holding a signed upload URL send the file once', async () => {
+    const { data: signed } = await service.storage
+      .from(bucket)
+      .createSignedUploadUrl('uploads/from-browser.txt');
+
+    const first = await fetch(signed?.signedUrl ?? '', { method: 'PUT', body: 'hi' });
+    const second = await fetch(signed?.signedUrl ?? '', { method: 'PUT', body: 'again' });
+
+    expect(first.status).toBe(201);
+    expect(second.status).toBe(400);
+  });
+
+  it('keeps the metadata of a file and moves, copies and deletes files in batches', async () => {
+    const files = service.storage.from(bucket);
+    await files.upload('a.txt', 'a', { metadata: { auteur: 'Zoé' } });
+
+    const moved = await files.move('a.txt', 'b.txt');
+    const copied = await files.copy('b.txt', 'c.txt');
+    const info = await files.info('c.txt');
+    const removed = await files.remove(['b.txt', 'c.txt', 'missing.txt']);
+
+    expect(moved.data?.name).toBe('b.txt');
+    expect(copied.error).toBeNull();
+    expect(info.data?.user_metadata).toEqual({ auteur: 'Zoé' });
+    expect(removed.data?.map((object) => object.name).sort()).toEqual(['b.txt', 'c.txt']);
+  });
+
+  it("refuses what the bucket's limits do not allow", async () => {
+    await service.storage.updateBucket(bucket, {
+      fileSizeLimit: 4,
+      allowedMimeTypes: ['text/plain'],
+    });
+    const files = service.storage.from(bucket);
+
+    const tooLarge = await files.upload('big.txt', '12345', { contentType: 'text/plain' });
+    const wrongType = await files.upload('page.html', '<p>', { contentType: 'text/html' });
+    const lifted = await service.storage.updateBucket(bucket, {
+      fileSizeLimit: null,
+      allowedMimeTypes: null,
+    });
+
+    expect(tooLarge.error?.code).toBe('file_too_large');
+    expect(wrongType.error?.details.reason).toBe('content_type_not_allowed');
+    expect(lifted.data?.file_size_limit).toBeNull();
+  });
+
+  it('empties the bucket, then deletes it', async () => {
+    const emptied = await service.storage.emptyBucket(bucket);
     const deleted = await service.storage.deleteBucket(bucket);
 
-    expect(removed.error).toBeNull();
+    expect(emptied.data?.deleted).toBeGreaterThan(0);
     expect(deleted.error).toBeNull();
   });
 });

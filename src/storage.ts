@@ -19,7 +19,12 @@ import type { Send } from './rest.js';
 const bucketSchema = z.object({
   id: z.string(),
   public: z.boolean(),
+  /** The largest file the bucket takes, in bytes; `null` for the server's own limit. */
+  file_size_limit: z.number().nullable(),
+  /** Media types the bucket takes, such as `image/png` or `image/*`; `null` for any. */
+  allowed_mime_types: z.array(z.string()).nullable(),
   created_at: z.string(),
+  updated_at: z.string(),
 });
 
 const storedObjectSchema = z.object({
@@ -27,9 +32,24 @@ const storedObjectSchema = z.object({
   name: z.string(),
   size: z.number(),
   content_type: z.string(),
+  /** Served with the file from a public bucket. */
+  cache_control: z.string(),
+  /** The JSON object attached at upload. */
+  user_metadata: z.record(z.string(), z.unknown()),
   created_at: z.string(),
   updated_at: z.string(),
 });
+
+const signedUrlSchema = z.object({ signed_url: z.string() });
+
+const signedUrlsSchema = z.array(
+  z.union([
+    z.object({ name: z.string(), signed_url: z.string() }),
+    z.object({ name: z.string(), error: z.string() }),
+  ]),
+);
+
+const signedUploadSchema = z.object({ signed_url: z.string(), token: z.string() });
 
 /** A bucket: a group of files with one visibility. */
 export type Bucket = z.output<typeof bucketSchema>;
@@ -43,12 +63,45 @@ export type FileBody = Blob | BufferSource | string;
 /** Sends a request on behalf of the signed-in user and returns the file it answers with. */
 export type Download = (request: Request) => Promise<Result<Blob>>;
 
-/** Options of an upload. */
-export interface UploadOptions {
+/** How a file is described when stored. */
+export interface FileOptions {
   /** Media type; by default the Blob's own type, `text/plain` for a string, else binary. */
   contentType?: string;
+  /** `Cache-Control` of public downloads, `max-age=3600` by default. */
+  cacheControl?: string;
+  /** JSON object attached to the file, at most 4 KiB. */
+  metadata?: Record<string, unknown>;
+}
+
+/** Options of an upload. */
+export interface UploadOptions extends FileOptions {
   /** Replace the file if it exists, instead of failing with `already_exists`. */
   upsert?: boolean;
+}
+
+/** Limits of a bucket. */
+export interface BucketOptions {
+  public?: boolean;
+  /** The largest file accepted, in bytes; `null` removes the limit. */
+  fileSizeLimit?: number | null;
+  /** Accepted media types, such as `image/png` or `image/*`; `null` accepts any. */
+  allowedMimeTypes?: string[] | null;
+}
+
+/** Where `move` and `copy` put the file. */
+export interface TransferOptions {
+  /** Another bucket; the same one by default. */
+  destinationBucket?: string;
+}
+
+/** A link to one of several files, or why it could not be made. */
+export type SignedUrlEntry = { path: string; signedUrl: string } | { path: string; error: string };
+
+/** A link that uploads one file, once, within two hours, and the token it carries. */
+export interface SignedUpload {
+  signedUrl: string;
+  token: string;
+  path: string;
 }
 
 /** Options of a listing. */
@@ -78,14 +131,54 @@ export class StorageClient {
   }
 
   /** Creates a bucket. Needs the service role key by default. */
-  async createBucket(id: string, options: { public?: boolean } = {}): Promise<Result<Bucket>> {
+  async createBucket(id: string, options: BucketOptions = {}): Promise<Result<Bucket>> {
     const response = await this.#send({
       method: 'POST',
       path: '/storage/v1/bucket',
-      body: { id, public: options.public ?? false },
+      body: {
+        id,
+        public: options.public ?? false,
+        file_size_limit: options.fileSizeLimit ?? null,
+        allowed_mime_types: options.allowedMimeTypes ?? null,
+      },
     });
     return response.error === null
       ? parseWith(bucketSchema, response.data)
+      : failure(response.error);
+  }
+
+  /** Reads a bucket. */
+  async getBucket(id: string): Promise<Result<Bucket>> {
+    const response = await this.#send({ method: 'GET', path: bucketPath(id) });
+    return response.error === null
+      ? parseWith(bucketSchema, response.data)
+      : failure(response.error);
+  }
+
+  /** Changes the settings given and keeps the others. Needs the service role key by default. */
+  async updateBucket(id: string, options: BucketOptions): Promise<Result<Bucket>> {
+    const response = await this.#send({
+      method: 'PUT',
+      path: bucketPath(id),
+      body: {
+        public: options.public,
+        file_size_limit: options.fileSizeLimit,
+        allowed_mime_types: options.allowedMimeTypes,
+      },
+    });
+    return response.error === null
+      ? parseWith(bucketSchema, response.data)
+      : failure(response.error);
+  }
+
+  /**
+   * Deletes every file of the bucket the caller may delete, and says how many. Run it again
+   * after a failure: what was deleted stays deleted.
+   */
+  async emptyBucket(id: string): Promise<Result<{ deleted: number }>> {
+    const response = await this.#send({ method: 'POST', path: `${bucketPath(id)}/empty` });
+    return response.error === null
+      ? parseWith(z.object({ deleted: z.number() }), response.data)
       : failure(response.error);
   }
 
@@ -99,10 +192,7 @@ export class StorageClient {
 
   /** Deletes an empty bucket. Needs the service role key by default. */
   async deleteBucket(id: string): Promise<Result<null>> {
-    const response = await this.#send({
-      method: 'DELETE',
-      path: `/storage/v1/bucket/${encodeURIComponent(id)}`,
-    });
+    const response = await this.#send({ method: 'DELETE', path: bucketPath(id) });
     return response.error === null ? success(null) : failure(response.error);
   }
 }
@@ -131,15 +221,152 @@ export class BucketClient {
     if (location.error !== null) {
       return failure(location.error);
     }
-    const upload: Upload = {
-      content: body,
-      contentType: options.contentType ?? contentTypeOf(body),
-    };
     const response = await this.#send({
       method: 'POST',
       path: location.data,
-      upload,
-      ...(options.upsert === true ? { headers: { 'X-Upsert': 'true' } } : {}),
+      upload: uploadOf(body, options),
+      headers: {
+        ...fileHeaders(options),
+        ...(options.upsert === true ? { 'X-Upsert': 'true' } : {}),
+      },
+    });
+    return response.error === null
+      ? parseWith(storedObjectSchema, response.data)
+      : failure(response.error);
+  }
+
+  /** Describes the file at `path` without downloading it. */
+  async info(path: string): Promise<Result<StoredObject>> {
+    const location = this.#location('info', path);
+    if (location.error !== null) {
+      return failure(location.error);
+    }
+    const response = await this.#send({ method: 'GET', path: location.data });
+    return response.error === null
+      ? parseWith(storedObjectSchema, response.data)
+      : failure(response.error);
+  }
+
+  /**
+   * Renames the file at `from` to `to`, in this bucket or `destinationBucket`. Needs the right to
+   * update its row.
+   */
+  async move(
+    from: string,
+    to: string,
+    options: TransferOptions = {},
+  ): Promise<Result<StoredObject>> {
+    return this.#transfer('/storage/v1/move', from, to, options);
+  }
+
+  /** Copies the file at `from` to `to`; the copy has its own contents. */
+  async copy(
+    from: string,
+    to: string,
+    options: TransferOptions = {},
+  ): Promise<Result<StoredObject>> {
+    return this.#transfer('/storage/v1/copy', from, to, options);
+  }
+
+  /**
+   * Link that serves the file to anyone for `expiresIn` seconds (7 days at most), as long as it
+   * is not replaced or deleted. The caller must be able to read the file. With `download`, the
+   * browser saves the file, under that name if it is a string.
+   */
+  async createSignedUrl(
+    path: string,
+    expiresIn: number,
+    options: { download?: boolean | string } = {},
+  ): Promise<Result<{ signedUrl: string }>> {
+    const location = this.#location('sign', path);
+    if (location.error !== null) {
+      return failure(location.error);
+    }
+    const response = await this.#send({
+      method: 'POST',
+      path: location.data,
+      body: { expires_in: expiresIn },
+    });
+    if (response.error !== null) {
+      return failure(response.error);
+    }
+    const signed = parseWith(signedUrlSchema, response.data);
+    return signed.error === null
+      ? success({ signedUrl: this.#absolute(signed.data.signed_url, options.download) })
+      : failure(signed.error);
+  }
+
+  /** Links to several files at once; a file the caller cannot read gets an `error` instead. */
+  async createSignedUrls(paths: string[], expiresIn: number): Promise<Result<SignedUrlEntry[]>> {
+    const response = await this.#send({
+      method: 'POST',
+      path: `/storage/v1/sign/${encodeURIComponent(this.#bucket)}`,
+      body: { names: paths, expires_in: expiresIn },
+    });
+    if (response.error !== null) {
+      return failure(response.error);
+    }
+    const signed = parseWith(signedUrlsSchema, response.data);
+    if (signed.error !== null) {
+      return failure(signed.error);
+    }
+    return success(
+      signed.data.map((entry) =>
+        'signed_url' in entry
+          ? { path: entry.name, signedUrl: this.#absolute(entry.signed_url, undefined) }
+          : { path: entry.name, error: entry.error },
+      ),
+    );
+  }
+
+  /**
+   * Link that uploads one file at `path`, once, within two hours. The upload runs as the caller
+   * of this method, so policies decide when the file arrives. Hand the link or the token to the
+   * client that sends the file.
+   */
+  async createSignedUploadUrl(
+    path: string,
+    options: { upsert?: boolean } = {},
+  ): Promise<Result<SignedUpload>> {
+    const location = this.#location('upload/sign', path);
+    if (location.error !== null) {
+      return failure(location.error);
+    }
+    const response = await this.#send({
+      method: 'POST',
+      path: location.data,
+      body: { upsert: options.upsert ?? false },
+    });
+    if (response.error !== null) {
+      return failure(response.error);
+    }
+    const signed = parseWith(signedUploadSchema, response.data);
+    return signed.error === null
+      ? success({
+          signedUrl: this.#absolute(signed.data.signed_url, undefined),
+          token: signed.data.token,
+          path,
+        })
+      : failure(signed.error);
+  }
+
+  /** Uploads `body` at `path` with a token from `createSignedUploadUrl`. */
+  async uploadToSignedUrl(
+    path: string,
+    token: string,
+    body: FileBody,
+    options: FileOptions = {},
+  ): Promise<Result<StoredObject>> {
+    const location = this.#location('upload/sign', path);
+    if (location.error !== null) {
+      return failure(location.error);
+    }
+    const response = await this.#send({
+      method: 'PUT',
+      path: location.data,
+      query: new URLSearchParams({ token }),
+      upload: uploadOf(body, options),
+      headers: fileHeaders(options),
     });
     return response.error === null
       ? parseWith(storedObjectSchema, response.data)
@@ -155,9 +382,24 @@ export class BucketClient {
     return this.#download({ method: 'GET', path: location.data });
   }
 
-  /** Deletes the file at `path` and returns its description. */
-  async remove(path: string): Promise<Result<StoredObject>> {
-    const location = this.#location('object', path);
+  /**
+   * Deletes the file at `path` and returns its description. Given up to 1000 paths, deletes
+   * those the caller may delete and returns theirs; the others are left without an error.
+   */
+  async remove(path: string): Promise<Result<StoredObject>>;
+  async remove(paths: string[]): Promise<Result<StoredObject[]>>;
+  async remove(target: string | string[]): Promise<Result<StoredObject | StoredObject[]>> {
+    if (Array.isArray(target)) {
+      const response = await this.#send({
+        method: 'DELETE',
+        path: `/storage/v1/object/${encodeURIComponent(this.#bucket)}`,
+        body: { names: target },
+      });
+      return response.error === null
+        ? parseWith(z.array(storedObjectSchema), response.data)
+        : failure(response.error);
+    }
+    const location = this.#location('object', target);
     if (location.error !== null) {
       return failure(location.error);
     }
@@ -193,16 +435,49 @@ export class BucketClient {
    * URL that serves the file without a key, for links and `<img>` tags. It only works in a
    * public bucket; nothing is checked here.
    */
-  getPublicUrl(path: string): Result<string> {
+  getPublicUrl(path: string, options: { download?: boolean | string } = {}): Result<string> {
     const location = this.#location('public', path);
-    return location.error === null ? success(this.#url + location.data) : failure(location.error);
+    return location.error === null
+      ? success(withDownload(this.#url + location.data, options.download))
+      : failure(location.error);
+  }
+
+  async #transfer(
+    route: string,
+    from: string,
+    to: string,
+    options: TransferOptions,
+  ): Promise<Result<StoredObject>> {
+    const response = await this.#send({
+      method: 'POST',
+      path: route,
+      body: {
+        bucket: this.#bucket,
+        from,
+        to,
+        ...(options.destinationBucket === undefined
+          ? {}
+          : { to_bucket: options.destinationBucket }),
+      },
+    });
+    return response.error === null
+      ? parseWith(storedObjectSchema, response.data)
+      : failure(response.error);
+  }
+
+  /** Turns a link the server gives, relative to `/storage/v1`, into a full URL. */
+  #absolute(relative: string, download: boolean | string | undefined): string {
+    return withDownload(`${this.#url}/storage/v1${relative}`, download);
   }
 
   /**
    * Path of the file under `/storage/v1`. Each segment is escaped, and `.` or `..` segments are
    * refused: the URL parser would resolve them and reach another file or another service.
    */
-  #location(route: 'object' | 'public', path: string): Result<string> {
+  #location(
+    route: 'object' | 'public' | 'info' | 'sign' | 'upload/sign',
+    path: string,
+  ): Result<string> {
     const segments = path.split('/');
     if (segments.some((segment) => segment === '' || segment === '.' || segment === '..')) {
       return failure(
@@ -216,6 +491,44 @@ export class BucketClient {
     const escaped = segments.map((segment) => encodeURIComponent(segment)).join('/');
     return success(`/storage/v1/${route}/${encodeURIComponent(this.#bucket)}/${escaped}`);
   }
+}
+
+function bucketPath(id: string): string {
+  return `/storage/v1/bucket/${encodeURIComponent(id)}`;
+}
+
+function uploadOf(body: FileBody, options: FileOptions): Upload {
+  return { content: body, contentType: options.contentType ?? contentTypeOf(body) };
+}
+
+/** Headers that describe an uploaded file. */
+function fileHeaders(options: FileOptions): Record<string, string> {
+  return {
+    ...(options.cacheControl === undefined ? {} : { 'Cache-Control': options.cacheControl }),
+    ...(options.metadata === undefined ? {} : { 'X-Metadata': asciiJSON(options.metadata) }),
+  };
+}
+
+/**
+ * JSON with every character outside ASCII escaped as \uXXXX, since header values cannot carry
+ * them reliably.
+ */
+function asciiJSON(value: unknown): string {
+  return JSON.stringify(value).replace(
+    /[^\x20-\x7e]/g,
+    (character) => `\\u${character.charCodeAt(0).toString(16).padStart(4, '0')}`,
+  );
+}
+
+/** Adds `download` to a URL: the browser then saves the file, under `download` if it is a name. */
+function withDownload(url: string, download: boolean | string | undefined): string {
+  if (download === undefined || download === false) {
+    return url;
+  }
+  const separator = url.includes('?') ? '&' : '?';
+  return download === true
+    ? `${url}${separator}download`
+    : `${url}${separator}download=${encodeURIComponent(download)}`;
 }
 
 function contentTypeOf(body: FileBody): string {

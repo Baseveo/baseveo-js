@@ -36,9 +36,14 @@ export {
   BucketClient,
   StorageClient,
   type Bucket,
+  type BucketOptions,
   type FileBody,
+  type FileOptions,
   type ListOptions,
+  type SignedUpload,
+  type SignedUrlEntry,
   type StoredObject,
+  type TransferOptions,
   type UploadOptions,
 } from './storage.js';
 export {

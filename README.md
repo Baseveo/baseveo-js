@@ -144,17 +144,56 @@ const { data: todo } = await baseveo.rpc(addTodoFunction, { title: 'lait' }); //
 const photos = baseveo.storage.from('photos');
 
 await photos.upload('alice/chat.jpg', file); // Blob, File, ArrayBuffer, Uint8Array ou texte
-await photos.upload('alice/chat.jpg', file, { upsert: true }); // remplace le fichier existant
+await photos.upload('alice/chat.jpg', file, {
+  upsert: true, // remplace le fichier existant
+  cacheControl: 'max-age=86400', // servi tel quel par l'URL publique
+  metadata: { auteur: 'Alice' }, // objet JSON, 4 Kio au plus
+});
 const { data: blob } = await photos.download('alice/chat.jpg');
+const { data: info } = await photos.info('alice/chat.jpg'); // taille, type, métadonnées
 const { data: files } = await photos.list({ prefix: 'alice/', limit: 50 });
-await photos.remove('alice/chat.jpg');
+await photos.move('alice/chat.jpg', 'alice/minou.jpg'); // { destinationBucket } pour changer de bucket
+await photos.copy('alice/minou.jpg', 'alice/copie.jpg'); // la copie a son propre contenu
+await photos.remove('alice/minou.jpg');
+await photos.remove(['alice/copie.jpg', 'alice/autre.jpg']); // jusqu'à 1000
 
 const { data: url } = baseveo.storage.from('logos').getPublicUrl('logo.svg'); // bucket public, sans clé
 ```
 
-Le type envoyé est celui du `Blob`, `text/plain` pour du texte, sinon binaire ; `contentType` le remplace. Un chemin avec un segment vide, `.` ou `..` est refusé avant tout envoi (`invalid_input`).
+Le type envoyé est celui du `Blob`, `text/plain` pour du texte, sinon binaire ; `contentType` le remplace. Un chemin avec un segment vide, `.` ou `..` est refusé avant tout envoi (`invalid_input`). `download` sur `getPublicUrl` et `createSignedUrl` fait enregistrer le fichier par le navigateur, sous le nom donné s'il en est un.
 
-Les buckets se gèrent avec la clé `service_role`, côté serveur : `storage.createBucket('photos', { public: false })`, `listBuckets()`, `deleteBucket('photos')`. Qui lit et écrit quels fichiers se décide par des politiques sur `storage.objects` (voir `baseveo-storage/README.md`).
+### URL signées
+
+```ts
+// Lien de lecture valable 1 heure (7 jours au plus), pour un <img> ou un tiers, sans clé.
+const { data } = await photos.createSignedUrl('alice/chat.jpg', 3600);
+const { data: links } = await photos.createSignedUrls(['a.jpg', 'b.jpg'], 3600);
+
+// Côté serveur : un lien d'envoi, valable 2 heures et une seule fois.
+const { data: upload } = await photos.createSignedUploadUrl('alice/avatar.png');
+// Côté client, avec le jeton reçu :
+await photos.uploadToSignedUrl('alice/avatar.png', upload.token, file);
+```
+
+Créer un lien de lecture demande de pouvoir lire le fichier. Le lien vise ce contenu précis : il répond 404 dès que le fichier est remplacé ou supprimé. Un envoi signé s'exécute avec l'identité de celui qui a créé le lien : les politiques décident à l'arrivée du fichier. Un jeton faux, expiré ou déjà utilisé donne `invalid_signature`.
+
+### Buckets
+
+Les buckets se gèrent avec la clé `service_role`, côté serveur :
+
+```ts
+await baseveo.storage.createBucket('photos', {
+  public: false,
+  fileSizeLimit: 5_000_000, // octets
+  allowedMimeTypes: ['image/*'],
+});
+await baseveo.storage.updateBucket('photos', { fileSizeLimit: null }); // null retire la limite
+const { data: bucket } = await baseveo.storage.getBucket('photos');
+await baseveo.storage.emptyBucket('photos'); // { deleted }
+await baseveo.storage.deleteBucket('photos'); // vide seulement
+```
+
+Un fichier trop grand pour son bucket donne `file_too_large`, un type refusé `invalid_input` avec `details.reason` `content_type_not_allowed`. Qui lit et écrit quels fichiers se décide par des politiques sur `storage.objects` (voir `baseveo-storage/README.md`).
 
 ## Types générés
 
