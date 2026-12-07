@@ -38,6 +38,7 @@ export {
   type Bucket,
   type FileBody,
   type ListOptions,
+  type SignedUrl,
   type StoredObject,
   type UploadOptions,
 } from './storage.js';

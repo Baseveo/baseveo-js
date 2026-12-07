@@ -31,8 +31,22 @@ const storedObjectSchema = z.object({
   updated_at: z.string(),
 });
 
+const signedPathSchema = z.object({
+  // A path under /storage/v1, never another origin: it is appended to the project URL.
+  signed_path: z.string().startsWith('/signed/'),
+  expires_at: z.string(),
+});
+
 /** A bucket: a group of files with one visibility. */
 export type Bucket = z.output<typeof bucketSchema>;
+
+/** A URL that downloads one file without a key until `expires_at`. */
+export interface SignedUrl {
+  /** Full URL, to put in a link or an `<img>` tag. Whoever has it can read the file. */
+  signed_url: string;
+  /** When the URL stops working, as an ISO 8601 date. */
+  expires_at: string;
+}
 
 /** The description of a stored file. */
 export type StoredObject = z.output<typeof storedObjectSchema>;
@@ -199,10 +213,37 @@ export class BucketClient {
   }
 
   /**
+   * URL that serves the file at `path` without a key for `expiresIn` seconds (1 to 604800, a
+   * week), for links and `<img>` tags in a private bucket. The service signs it only if the
+   * caller may read the file now; whoever holds the URL can then read it until it expires.
+   */
+  async createSignedUrl(path: string, expiresIn: number): Promise<Result<SignedUrl>> {
+    const location = this.#location('sign', path);
+    if (location.error !== null) {
+      return failure(location.error);
+    }
+    const response = await this.#send({
+      method: 'POST',
+      path: location.data,
+      body: { expires_in: expiresIn },
+    });
+    if (response.error !== null) {
+      return failure(response.error);
+    }
+    const signed = parseWith(signedPathSchema, response.data);
+    return signed.error === null
+      ? success({
+          signed_url: `${this.#url}/storage/v1${signed.data.signed_path}`,
+          expires_at: signed.data.expires_at,
+        })
+      : failure(signed.error);
+  }
+
+  /**
    * Path of the file under `/storage/v1`. Each segment is escaped, and `.` or `..` segments are
    * refused: the URL parser would resolve them and reach another file or another service.
    */
-  #location(route: 'object' | 'public', path: string): Result<string> {
+  #location(route: 'object' | 'public' | 'sign', path: string): Result<string> {
     const segments = path.split('/');
     if (segments.some((segment) => segment === '' || segment === '.' || segment === '..')) {
       return failure(

@@ -179,6 +179,61 @@ describe('managing files', () => {
   });
 });
 
+describe('signing URLs', () => {
+  it('asks for a lifetime and returns the full URL', async () => {
+    const { client, server } = clientWith({
+      status: 200,
+      body: {
+        signed_path: '/signed/photos/alice/cat.jpg?token=1796378460.c2lnbmF0dXJl',
+        expires_at: '2026-12-04T11:00:00Z',
+      },
+    });
+
+    const { data } = await client.storage.from('photos').createSignedUrl('alice/cat.jpg', 3600);
+
+    expect(data).toEqual({
+      signed_url:
+        'https://demo.baseveo.dev/storage/v1/signed/photos/alice/cat.jpg?token=1796378460.c2lnbmF0dXJl',
+      expires_at: '2026-12-04T11:00:00Z',
+    });
+    expect(server.sent[0]?.method).toBe('POST');
+    expect(server.sent[0]?.url.pathname).toBe('/storage/v1/sign/photos/alice/cat.jpg');
+    expect(server.sent[0]?.body).toEqual({ expires_in: 3600 });
+  });
+
+  it('refuses a signed path that leaves the storage API', async () => {
+    const { client } = clientWith({
+      status: 200,
+      body: { signed_path: '//evil.example/x', expires_at: '2026-12-04T11:00:00Z' },
+    });
+
+    const { error } = await client.storage.from('photos').createSignedUrl('cat.jpg', 60);
+
+    expect(error?.code).toBe('invalid_response');
+  });
+
+  it("returns the service's refusal", async () => {
+    const { client } = clientWith({
+      status: 404,
+      body: { error: 'not_found', message: 'object not found' },
+    });
+
+    const { data, error } = await client.storage.from('photos').createSignedUrl('bob/cat.jpg', 60);
+
+    expect(data).toBeNull();
+    expect(error?.code).toBe('not_found');
+  });
+
+  it('refuses a path with a .. segment without sending anything', async () => {
+    const { client, server } = clientWith();
+
+    const { error } = await client.storage.from('photos').createSignedUrl('../cat.jpg', 60);
+
+    expect(error?.code).toBe('invalid_input');
+    expect(server.sent).toHaveLength(0);
+  });
+});
+
 describe('managing buckets', () => {
   it('creates a private bucket unless asked otherwise', async () => {
     const bucket = { id: 'photos', public: false, created_at: '2026-12-04T10:00:00Z' };

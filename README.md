@@ -150,7 +150,13 @@ const { data: files } = await photos.list({ prefix: 'alice/', limit: 50 });
 await photos.remove('alice/chat.jpg');
 
 const { data: url } = baseveo.storage.from('logos').getPublicUrl('logo.svg'); // bucket public, sans clé
+
+// bucket privé : lien sans clé, valable une heure
+const { data: signed } = await photos.createSignedUrl('alice/chat.jpg', 3600);
+// signed.signed_url, signed.expires_at
 ```
+
+`createSignedUrl` ne réussit que si l'utilisateur peut lire le fichier au moment de la demande ; la durée va de 1 seconde à une semaine. Ensuite, quiconque a le lien lit le fichier jusqu'à son expiration, même si les politiques changent : ne le donner qu'à qui doit le voir.
 
 Le type envoyé est celui du `Blob`, `text/plain` pour du texte, sinon binaire ; `contentType` le remplace. Un chemin avec un segment vide, `.` ou `..` est refusé avant tout envoi (`invalid_input`).
 
