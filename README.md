@@ -1,6 +1,6 @@
 # baseveo-js
 
-SDK client TypeScript de Baseveo, publié sur npm sous `@baseveo/baseveo-js`. Il parle au gateway d'un projet : authentification (`/auth/v1`), tables (`/rest/v1`) et fichiers (`/storage/v1`).
+SDK client TypeScript de Baseveo, publié sur npm sous `@baseveo/baseveo-js`. Il parle au gateway d'un projet : authentification (`/auth/v1`), tables (`/rest/v1`), fichiers (`/storage/v1`) et temps réel (`/realtime/v1`).
 
 Fait partie de Baseveo, une plateforme backend-as-a-service open source. Choix de conception : `baseveo-docs/decisions/0005-sdk-js.md`.
 
@@ -219,6 +219,25 @@ Une seule connexion WebSocket, ouverte au premier abonnement et fermée après l
 
 La table doit être dans la publication `baseveo_realtime` (voir `baseveo-realtime/README.md`).
 
+### Canaux : broadcast et présence
+
+```ts
+const room = baseveo.realtime
+  .channel('room:42', { private: true, presenceKey: user.id }) // tout est facultatif
+  .on('broadcast', { event: 'typing' }, ({ payload }) => showTyping(payload))
+  .on('presence', { event: 'sync' }, () => render(room.presenceState()))
+  .on('presence', { event: 'join' }, ({ key, entries }) => console.log(key, 'arrive', entries))
+  .subscribe((status) => {
+    if (status.status === 'joined') void room.track({ status: 'online' });
+    if (status.status === 'closed') console.error(status.error.details.reason); // refusé ou révoqué
+  });
+
+await room.send({ event: 'typing', payload: { user: user.id } });
+room.unsubscribe();
+```
+
+`event: '*'` reçoit tous les broadcasts. Options : `private` (les politiques RLS de `realtime.messages` décident, voir `baseveo-realtime/README.md`), `self` (recevoir ses propres broadcasts), `ack` (`send` attend que le serveur ait distribué le message, et rend son refus), `presenceKey` (regroupe les connexions d'un même utilisateur). `track` et `untrack` attendent toujours la confirmation du serveur ; un `track` fait avant l'entrée est partagé à l'entrée, et de nouveau après chaque reconnexion. `presenceState()` donne, par clé, les entrées `{ presence_ref, payload }`. Un canal refusé ou fermé par le serveur (droits retirés après un changement d'identité) reçoit `closed` et n'est pas rejoint de nouveau ; les autres erreurs arrivent en `error` et laissent le canal ouvert. Abonnements et canaux partagent la même connexion.
+
 ## Vérifier
 
 ```bash
@@ -227,7 +246,7 @@ pnpm install && pnpm check
 
 Lance Prettier, ESLint, le type-check, les tests unitaires (Vitest, sans réseau) puis la compilation.
 
-Tests d'intégration contre la pile de `baseveo-infra` lancée en local. Ils demandent la table `todos` de `baseveo-rest/README.md` (droits `SELECT`, `INSERT`, `UPDATE`, `DELETE` pour `authenticated`), créent deux comptes à chaque passage, et un bucket qu'ils suppriment à la fin :
+Tests d'intégration contre la pile de `baseveo-infra` lancée en local. Ils demandent la table `todos` de `baseveo-rest/README.md` (droits `SELECT`, `INSERT`, `UPDATE`, `DELETE` pour `authenticated`), créent deux comptes à chaque passage, un bucket qu'ils suppriment à la fin, et rejoignent des canaux aux noms tirés au hasard :
 
 ```bash
 set -a; . ../baseveo-infra/compose/.env; set +a
@@ -236,7 +255,7 @@ BASEVEO_URL=http://localhost:8000 BASEVEO_ANON_KEY="$ANON_KEY" BASEVEO_SERVICE_R
 
 ## Pas encore fait
 
-- Broadcast et présence, en attente du service. Envoi en plusieurs parties et suivi de progression pour les gros fichiers.
+- Envoi en plusieurs parties et suivi de progression pour les gros fichiers.
 - Appels `/rpc` en `GET` : en attente de `baseveo-rest`.
 - Liens et codes par email (`verify`, `resend`, `recover`, `otp`) et connexion OAuth : le service les sert, le SDK ne les appelle pas encore. Une inscription qui attend la confirmation de l'adresse échoue donc dans `signUp`, faute de session.
 - Synchronisation de la session entre onglets : deux onglets qui renouvellent en même temps réutilisent le même refresh token, et le serveur révoque alors la session.

@@ -3,6 +3,7 @@ import { z } from 'zod';
 
 import type { AuthListener } from './auth.js';
 import { BaseveoError, failure, success, type Result } from './http.js';
+import type { ChannelStatus, PresenceChange } from './realtime-channel.js';
 import {
   RealtimeClient,
   type Change,
@@ -366,6 +367,267 @@ describe('connection', () => {
     second.unsubscribe();
 
     expect(server.sent).toContainEqual({ type: 'unsubscribe', id: '1' });
+    expect(server.closedByClient).toBe(1);
+  });
+});
+
+/** A client with nobody signed in, and its fake server. */
+function anonymousClient(): { server: FakeServer; realtime: RealtimeClient } {
+  const server = fakeServer();
+  const realtime = new RealtimeClient(url, 'key', fakeAuth(success(undefined)), server.openSocket);
+  return { server, realtime };
+}
+
+/** Lets the server accept the join of channel `id`. */
+function acceptJoin(server: FakeServer, id = '1'): void {
+  server.push({ type: 'joined', id, presence_key: 'alice' });
+}
+
+describe('channel', () => {
+  it('joins after the token, with its topic and options', async () => {
+    const { server, realtime } = anonymousClient();
+
+    realtime.channel('room:1', { private: true, self: true, presenceKey: 'alice' }).subscribe();
+    await opened(server);
+
+    expect(server.sent).toEqual([
+      { type: 'auth', access_token: '' },
+      { type: 'join', id: '1', topic: 'room:1', private: true, self: true, presence_key: 'alice' },
+    ]);
+  });
+
+  it('reports joined once the server accepts', async () => {
+    const { server, realtime } = anonymousClient();
+    const onStatus = vi.fn<(status: ChannelStatus) => void>();
+    const channel = realtime.channel('room:1').subscribe(onStatus);
+    await opened(server);
+
+    acceptJoin(server);
+
+    expect(onStatus).toHaveBeenCalledWith({ status: 'joined' });
+    expect(channel.presenceKey).toBe('alice');
+  });
+
+  it('delivers a broadcast to the listeners of its event and of every event', async () => {
+    const { server, realtime } = anonymousClient();
+    const typing = vi.fn();
+    const everything = vi.fn();
+    const other = vi.fn();
+    realtime
+      .channel('room:1')
+      .on('broadcast', { event: 'typing' }, typing)
+      .on('broadcast', { event: '*' }, everything)
+      .on('broadcast', { event: 'cursor' }, other)
+      .subscribe();
+    await opened(server);
+    acceptJoin(server);
+
+    server.push({ type: 'broadcast', id: '1', event: 'typing', payload: { who: 'bob' } });
+
+    expect(typing).toHaveBeenCalledWith({ event: 'typing', payload: { who: 'bob' } });
+    expect(everything).toHaveBeenCalledWith({ event: 'typing', payload: { who: 'bob' } });
+    expect(other).not.toHaveBeenCalled();
+  });
+
+  it('sends a broadcast without waiting when no ack is asked', async () => {
+    const { server, realtime } = anonymousClient();
+    const channel = realtime.channel('room:1').subscribe();
+    await opened(server);
+    acceptJoin(server);
+
+    const result = await channel.send({ event: 'typing', payload: { who: 'alice' } });
+
+    expect(result).toEqual(success(undefined));
+    expect(server.sent.at(-1)).toEqual({
+      type: 'broadcast',
+      id: '1',
+      event: 'typing',
+      payload: { who: 'alice' },
+    });
+  });
+
+  it('waits for the server to confirm a broadcast when ack is asked', async () => {
+    const { server, realtime } = anonymousClient();
+    const channel = realtime.channel('room:1', { ack: true }).subscribe();
+    await opened(server);
+    acceptJoin(server);
+
+    const sending = channel.send({ event: 'typing' });
+    server.push({ type: 'ack', id: '1', ref: '1' });
+
+    expect(await sending).toEqual(success(undefined));
+    expect(server.sent.at(-1)).toMatchObject({ type: 'broadcast', ref: '1', payload: {} });
+  });
+
+  it('returns the refusal of a confirmed broadcast', async () => {
+    const { server, realtime } = anonymousClient();
+    const channel = realtime.channel('room:1', { ack: true }).subscribe();
+    await opened(server);
+    acceptJoin(server);
+
+    const sending = channel.send({ event: 'typing' });
+    server.push({
+      type: 'error',
+      id: '1',
+      ref: '1',
+      code: 'permission_denied',
+      reason: 'broadcast_not_allowed',
+      message: 'no policy',
+    });
+
+    const result = await sending;
+    expect(result.error?.code).toBe('permission_denied');
+    expect(result.error?.details.reason).toBe('broadcast_not_allowed');
+  });
+
+  it('refuses to send before the channel is joined', async () => {
+    const { realtime } = anonymousClient();
+    const channel = realtime.channel('room:1').subscribe();
+
+    const result = await channel.send({ event: 'typing' });
+
+    expect(result.error?.code).toBe('channel_not_joined');
+  });
+
+  it('gives up on a confirmation that never comes', async () => {
+    const { server, realtime } = anonymousClient();
+    const channel = realtime.channel('room:1', { ack: true }).subscribe();
+    await opened(server);
+    acceptJoin(server);
+
+    const sending = channel.send({ event: 'typing' });
+    vi.advanceTimersByTime(10_000);
+
+    expect((await sending).error?.code).toBe('timeout');
+  });
+
+  it('shares a presence tracked before joining once joined', async () => {
+    const { server, realtime } = anonymousClient();
+    const channel = realtime.channel('room:1').subscribe();
+    await channel.track({ status: 'online' });
+    await opened(server);
+
+    acceptJoin(server);
+
+    expect(server.sent.at(-1)).toEqual({
+      type: 'track',
+      id: '1',
+      payload: { status: 'online' },
+      ref: '1',
+    });
+  });
+
+  it('keeps the presence state up to date and tells who joined and left', async () => {
+    const { server, realtime } = anonymousClient();
+    const joins = vi.fn<(change: PresenceChange) => void>();
+    const leaves = vi.fn<(change: PresenceChange) => void>();
+    const syncs = vi.fn();
+    const channel = realtime
+      .channel('room:1')
+      .on('presence', { event: 'join' }, joins)
+      .on('presence', { event: 'leave' }, leaves)
+      .on('presence', { event: 'sync' }, syncs)
+      .subscribe();
+    await opened(server);
+    acceptJoin(server);
+    const bob = { presence_ref: 'b1', payload: { status: 'online' } };
+    const carol = { presence_ref: 'c1', payload: {} };
+    server.push({ type: 'presence_state', id: '1', state: { bob: [bob] } });
+
+    server.push({
+      type: 'presence_diff',
+      id: '1',
+      joins: { carol: [carol] },
+      leaves: { bob: [bob] },
+    });
+
+    expect(channel.presenceState()).toEqual({ carol: [carol] });
+    expect(joins).toHaveBeenCalledWith({ key: 'carol', entries: [carol] });
+    expect(leaves).toHaveBeenCalledWith({ key: 'bob', entries: [bob] });
+    expect(syncs).toHaveBeenCalledTimes(2);
+  });
+
+  it('forgets a channel whose join is refused', async () => {
+    const { server, realtime } = anonymousClient();
+    const onStatus = vi.fn<(status: ChannelStatus) => void>();
+    realtime.channel('room:1', { private: true }).subscribe(onStatus);
+    await opened(server);
+
+    server.push({
+      type: 'error',
+      id: '1',
+      code: 'permission_denied',
+      reason: 'channel_access_denied',
+      message: 'no policy',
+    });
+
+    expect(onStatus).toHaveBeenCalledWith(expect.objectContaining({ status: 'closed' }));
+    expect(server.closedByClient).toBe(1);
+  });
+
+  it('closes a channel the server revoked', async () => {
+    const { server, realtime } = anonymousClient();
+    const onStatus = vi.fn<(status: ChannelStatus) => void>();
+    const channel = realtime.channel('room:1', { private: true, ack: true }).subscribe(onStatus);
+    await opened(server);
+    acceptJoin(server);
+
+    server.push({
+      type: 'error',
+      id: '1',
+      code: 'permission_denied',
+      reason: 'channel_access_revoked',
+      message: 'signed out',
+    });
+
+    expect(onStatus).toHaveBeenLastCalledWith(expect.objectContaining({ status: 'closed' }));
+    expect((await channel.send({ event: 'x' })).error?.code).toBe('channel_not_joined');
+  });
+
+  it('keeps a channel open after a refusal that does not close it', async () => {
+    const { server, realtime } = anonymousClient();
+    const onStatus = vi.fn<(status: ChannelStatus) => void>();
+    realtime.channel('room:1').subscribe(onStatus);
+    await opened(server);
+    acceptJoin(server);
+
+    server.push({ type: 'error', code: 'rate_limited', message: 'slow down' });
+
+    expect(onStatus).toHaveBeenLastCalledWith(expect.objectContaining({ status: 'error' }));
+    expect(server.closedByClient).toBe(0);
+  });
+
+  it('joins again and shares its presence again after a reconnection', async () => {
+    const { server, realtime } = anonymousClient();
+    const channel = realtime.channel('room:1').subscribe();
+    await opened(server);
+    acceptJoin(server);
+    const tracking = channel.track({ status: 'online' });
+    server.push({ type: 'ack', id: '1', ref: '1' });
+    await tracking;
+    server.sent.length = 0;
+
+    server.current().close();
+    vi.advanceTimersByTime(1_000);
+    await opened(server);
+    acceptJoin(server);
+
+    expect(server.sent).toEqual([
+      { type: 'auth', access_token: '' },
+      { type: 'join', id: '1', topic: 'room:1', private: false, self: false },
+      { type: 'track', id: '1', payload: { status: 'online' }, ref: '2' },
+    ]);
+  });
+
+  it('leaves the channel and closes the socket when it was the last use', async () => {
+    const { server, realtime } = anonymousClient();
+    const channel = realtime.channel('room:1').subscribe();
+    await opened(server);
+    acceptJoin(server);
+
+    channel.unsubscribe();
+
+    expect(server.sent.at(-1)).toEqual({ type: 'leave', id: '1' });
     expect(server.closedByClient).toBe(1);
   });
 });

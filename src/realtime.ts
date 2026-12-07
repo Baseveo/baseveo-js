@@ -1,12 +1,21 @@
 /**
- * Row changes pushed by `baseveo-realtime` over one WebSocket under `/realtime/v1`. The server
- * sends a change only to subscribers whose role may read the row, as for a rest request.
+ * Row changes and channels of `baseveo-realtime`, over one WebSocket under `/realtime/v1`. The
+ * server sends a change only to subscribers whose role may read the row, as for a rest
+ * request; channels carry broadcasts and presence (see `realtime-channel.ts`).
  * @module
  */
 import { z } from 'zod';
 
 import type { AuthListener } from './auth.js';
 import { BaseveoError, detailsFrom, type ErrorDetails, type Result } from './http.js';
+import {
+  channelError,
+  channelMessageSchemas,
+  RealtimeChannel,
+  type ChannelHandle,
+  type ChannelLink,
+  type ChannelOptions,
+} from './realtime-channel.js';
 
 /** Kinds of change a subscription can ask for; `*` is all of them. */
 export type RealtimeEvent = 'INSERT' | 'UPDATE' | 'DELETE' | '*';
@@ -83,9 +92,11 @@ const serverMessageSchema = z.discriminatedUnion('type', [
   z.object({
     type: z.literal('error'),
     id: z.string().optional(),
+    ref: z.string().optional(),
     code: z.string(),
     message: z.string(),
   }),
+  ...channelMessageSchemas,
   z.object({
     type: z.literal('change'),
     id: z.string(),
@@ -105,12 +116,35 @@ interface Active {
   report: (status: SubscriptionStatus) => void;
 }
 
-/** Opens a WebSocket on the first subscription and closes it after the last one. */
+/** Opens a WebSocket on the first subscription or channel and closes it after the last one. */
 export class RealtimeClient {
   readonly #url: string;
   readonly #auth: TokenSource;
   readonly #openSocket: OpenSocket;
   readonly #subscriptions = new Map<string, Active>();
+  readonly #channels = new Map<string, ChannelHandle>();
+  readonly #channelLink: ChannelLink = {
+    send: (message) => {
+      if (!this.#open) {
+        return false;
+      }
+      this.#send(message);
+      return true;
+    },
+    attach: (id, handle) => {
+      this.#channels.set(id, handle);
+      if (this.#socket === undefined) {
+        this.#connect();
+      } else if (this.#open && this.#signedIn) {
+        handle.join();
+      }
+    },
+    detach: (id) => {
+      if (this.#channels.delete(id)) {
+        this.#closeIfUnused();
+      }
+    },
+  };
   #nextID = 0;
   #socket: RealtimeSocket | undefined;
   #open = false;
@@ -118,6 +152,8 @@ export class RealtimeClient {
   #retryTimer: ReturnType<typeof setTimeout> | undefined;
   #stopFollowingAuth: (() => void) | undefined;
   #reconnecting = false;
+  /** Whether the token went out on the open socket, so joins come after it. */
+  #signedIn = false;
 
   constructor(url: string, apiKey: string, auth: TokenSource, openSocket: OpenSocket) {
     // Browsers cannot set headers on a WebSocket handshake: the key goes in the query.
@@ -174,9 +210,23 @@ export class RealtimeClient {
     };
   }
 
-  /** Closes the connection and drops every subscription. */
+  /**
+   * A channel named `topic`, for broadcasts and presence. Register listeners with `on`, then
+   * join with `subscribe`.
+   */
+  channel(topic: string, options: ChannelOptions = {}): RealtimeChannel {
+    this.#nextID += 1;
+    return new RealtimeChannel(topic, String(this.#nextID), options, this.#channelLink);
+  }
+
+  /** Closes the connection and drops every subscription and channel. */
   disconnect(): void {
     this.#subscriptions.clear();
+    const channels = [...this.#channels.values()];
+    this.#channels.clear();
+    for (const handle of channels) {
+      handle.disconnected();
+    }
     this.#close();
   }
 
@@ -184,10 +234,22 @@ export class RealtimeClient {
     if (!this.#subscriptions.delete(id)) {
       return;
     }
-    if (this.#subscriptions.size === 0) {
+    if (this.#inUse()) {
+      if (this.#open) {
+        this.#send({ type: 'unsubscribe', id });
+      }
+    } else {
       this.#close();
-    } else if (this.#open) {
-      this.#send({ type: 'unsubscribe', id });
+    }
+  }
+
+  #inUse(): boolean {
+    return this.#subscriptions.size > 0 || this.#channels.size > 0;
+  }
+
+  #closeIfUnused(): void {
+    if (!this.#inUse()) {
+      this.#close();
     }
   }
 
@@ -217,12 +279,16 @@ export class RealtimeClient {
     if (!(await this.#sendToken())) {
       return;
     }
+    this.#signedIn = true;
     if (this.#reconnecting) {
       this.#reconnecting = false;
       this.#reportAll({ status: 'missed' });
     }
     for (const [id, active] of this.#subscriptions) {
       this.#sendSubscribe(id, active.options);
+    }
+    for (const handle of this.#channels.values()) {
+      handle.join();
     }
   }
 
@@ -233,8 +299,13 @@ export class RealtimeClient {
   async #sendToken(): Promise<boolean> {
     const token = await this.#auth.accessToken();
     if (token.error !== null) {
-      this.#reportAll({ status: 'error', error: token.error });
+      for (const active of this.#subscriptions.values()) {
+        active.report({ status: 'error', error: token.error });
+      }
       this.#subscriptions.clear();
+      for (const handle of [...this.#channels.values()]) {
+        handle.close(token.error);
+      }
       this.#close();
       return false;
     }
@@ -262,6 +333,14 @@ export class RealtimeClient {
     }
     const message = parsed.data;
     switch (message.type) {
+      case 'joined':
+      case 'left':
+      case 'ack':
+      case 'broadcast':
+      case 'presence_state':
+      case 'presence_diff':
+        this.#channels.get(message.id)?.receive(message);
+        return;
       case 'change':
         this.#subscriptions.get(message.id)?.deliver(message);
         return;
@@ -269,6 +348,12 @@ export class RealtimeClient {
         this.#subscriptions.get(message.id)?.report({ status: 'subscribed' });
         return;
       case 'error':
+        if (message.id !== undefined && this.#channels.has(message.id)) {
+          this.#channels
+            .get(message.id)
+            ?.receive(channelError(decoded, { ...message, id: message.id }));
+          return;
+        }
         this.#receiveError(message.code, message.message, message.id, detailsFrom(decoded, false));
         return;
       default:
@@ -298,9 +383,7 @@ export class RealtimeClient {
 
   #unsubscribeLocally(id: string): void {
     this.#subscriptions.delete(id);
-    if (this.#subscriptions.size === 0) {
-      this.#close();
-    }
+    this.#closeIfUnused();
   }
 
   #closed(socket: RealtimeSocket): void {
@@ -309,7 +392,11 @@ export class RealtimeClient {
     }
     this.#socket = undefined;
     this.#open = false;
-    if (this.#subscriptions.size === 0) {
+    this.#signedIn = false;
+    for (const handle of this.#channels.values()) {
+      handle.disconnected();
+    }
+    if (!this.#inUse()) {
       return;
     }
     this.#reconnecting = true;
@@ -327,6 +414,7 @@ export class RealtimeClient {
     const socket = this.#socket;
     this.#socket = undefined;
     this.#open = false;
+    this.#signedIn = false;
     this.#reconnecting = false;
     socket?.close();
   }
@@ -341,13 +429,18 @@ export class RealtimeClient {
     });
   }
 
-  #send(message: Record<string, string>): void {
+  #send(message: Record<string, unknown>): void {
     this.#socket?.send(JSON.stringify(message));
   }
 
   #reportAll(status: SubscriptionStatus): void {
     for (const active of this.#subscriptions.values()) {
       active.report(status);
+    }
+    if (status.status === 'error') {
+      for (const handle of this.#channels.values()) {
+        handle.report(status.error);
+      }
     }
   }
 }

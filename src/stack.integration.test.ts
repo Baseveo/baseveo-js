@@ -5,10 +5,16 @@
  */
 import { randomUUID } from 'node:crypto';
 
-import { beforeAll, describe, expect, it } from 'vitest';
+import { beforeAll, describe, expect, it, vi } from 'vitest';
 import { z } from 'zod';
 
-import { createClient, type BaseveoClient } from './index.js';
+import {
+  createClient,
+  type BaseveoClient,
+  type BroadcastMessage,
+  type ChannelStatus,
+  type RealtimeChannel,
+} from './index.js';
 
 function requiredVariable(name: string): string {
   const value = process.env[name];
@@ -313,5 +319,54 @@ describe('storage against a running stack', () => {
 
     expect(emptied.data?.deleted).toBeGreaterThan(0);
     expect(deleted.error).toBeNull();
+  });
+});
+
+/** Joins channel and returns the first news about it: joined, or why not. */
+function firstStatus(channel: RealtimeChannel): Promise<ChannelStatus> {
+  return new Promise((resolve) => {
+    channel.subscribe(resolve);
+  });
+}
+
+describe('channels against a running stack', () => {
+  it('relays broadcasts and presence between two clients', async () => {
+    const topic = `room:${randomUUID()}`;
+    const first = createClient({ url, apiKey: anonKey });
+    const second = createClient({ url, apiKey: anonKey });
+    const received: BroadcastMessage[] = [];
+    const sender = first.realtime.channel(topic, { ack: true, presenceKey: 'first' });
+    const receiver = second.realtime
+      .channel(topic)
+      .on('broadcast', { event: 'typing' }, (message) => received.push(message));
+    await firstStatus(receiver);
+    await firstStatus(sender);
+
+    const tracked = await sender.track({ status: 'online' });
+    const sent = await sender.send({ event: 'typing', payload: { who: 'first' } });
+
+    expect(tracked.error).toBeNull();
+    expect(sent.error).toBeNull();
+    await vi.waitFor(() => {
+      expect(received).toEqual([{ event: 'typing', payload: { who: 'first' } }]);
+      expect(receiver.presenceState().first?.[0]?.payload).toEqual({ status: 'online' });
+    });
+    first.realtime.disconnect();
+    second.realtime.disconnect();
+  });
+
+  it('keeps a private channel without a policy closed, except to service_role', async () => {
+    const topic = `private:${randomUUID()}`;
+    const anonymous = createClient({ url, apiKey: anonKey });
+    const service = createClient({ url, apiKey: serviceRoleKey });
+
+    const refused = await firstStatus(anonymous.realtime.channel(topic, { private: true }));
+    const accepted = await firstStatus(service.realtime.channel(topic, { private: true }));
+
+    expect(refused.status === 'closed' && refused.error.details.reason).toBe(
+      'channel_access_denied',
+    );
+    expect(accepted).toEqual({ status: 'joined' });
+    service.realtime.disconnect();
   });
 });
