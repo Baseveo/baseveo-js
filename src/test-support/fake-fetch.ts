@@ -21,8 +21,8 @@ export interface SentRequest {
  * as by a failed connection.
  */
 export type FakeAnswer =
-  | { status: number; body?: unknown }
-  | { status: number; file: string; contentType: string }
+  | { status: number; body?: unknown; headers?: Record<string, string> }
+  | { status: number; file: string; contentType: string; headers?: Record<string, string> }
   | { networkError: string };
 
 /** A fake `fetch` with the requests it received. */
@@ -59,12 +59,14 @@ export function fakeFetch(...answers: FakeAnswer[]): FakeFetch {
       return Promise.resolve(
         new Response(answer.file, {
           status: answer.status,
-          headers: { 'Content-Type': answer.contentType },
+          headers: { ...answer.headers, 'Content-Type': answer.contentType },
         }),
       );
     }
     const text = answer.body === undefined ? null : JSON.stringify(answer.body);
-    return Promise.resolve(new Response(text, { status: answer.status }));
+    return Promise.resolve(
+      new Response(text, { status: answer.status, headers: answer.headers ?? {} }),
+    );
   };
 
   return { fetch, sent };

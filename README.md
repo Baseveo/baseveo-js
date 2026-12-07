@@ -20,7 +20,9 @@ La clé anon peut être livrée dans une app. La clé `service_role` contourne l
 
 ## Résultats et erreurs
 
-Chaque appel renvoie `{ data, error }`, jamais les deux. Les erreurs du serveur ou du réseau ne lèvent pas d'exception : `error` est un `BaseveoError` avec `status` (0 sans réponse), `code` (`invalid_grant`, `permission_denied`, `network_error`…), `message` et `details`.
+Chaque appel renvoie `{ data, error }`, jamais les deux. Les erreurs du serveur ou du réseau ne lèvent pas d'exception : `error` est un `BaseveoError` avec `status` (0 sans réponse), `code` (`invalid_grant`, `permission_denied`, `network_error`…), `message`, `details` et `requestId`.
+
+`requestId` est l'identifiant que le gateway a donné à la requête (`X-Request-Id`) ; il retrouve la requête dans les logs, à joindre à un signalement d'`internal_error`. Il est absent quand aucune réponse n'est arrivée.
 
 `details` reprend ce que le serveur dit de plus (décision 0016 de baseveo-docs), chaque champ seulement s'il est présent : `reason` (cas précis, comme `unknown_column` ou `token_expired`), `parameter` (partie de la requête en cause), `position`, `expected` (valeurs acceptées), `suggestion`, et pour une erreur de Postgres `sqlState`, `detail`, `hint`, `table`, `column`, `constraint` et `columns`. Le serveur envoie le SQLSTATE sous le nom `code` : le SDK le renomme `sqlState`, puisque `code` y est déjà le nom de l'erreur. Les `reason` de chaque service sont listées dans son README.
 

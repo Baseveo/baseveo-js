@@ -44,13 +44,27 @@ export class BaseveoError extends Error {
   readonly code: string;
   /** The server's details about the error; empty for errors raised by the client. */
   readonly details: ErrorDetails;
+  /**
+   * The ID the gateway gave the request, which finds it in the logs of every service: worth
+   * reporting with an `internal_error`. Absent when no answer arrived.
+   */
+  readonly requestId?: string;
 
-  constructor(status: number, code: string, message: string, details: ErrorDetails = {}) {
+  constructor(
+    status: number,
+    code: string,
+    message: string,
+    details: ErrorDetails = {},
+    requestId?: string,
+  ) {
     super(message);
     this.name = 'BaseveoError';
     this.status = status;
     this.code = code;
     this.details = details;
+    if (requestId !== undefined) {
+      this.requestId = requestId;
+    }
   }
 }
 
@@ -187,11 +201,17 @@ export class Transport {
       } catch {
         // A proxy in front of the gateway may answer with HTML; report it as an unreadable answer.
         return failure(
-          new BaseveoError(response.status, 'invalid_response', 'the response is not JSON'),
+          new BaseveoError(
+            response.status,
+            'invalid_response',
+            'the response is not JSON',
+            {},
+            requestIdOf(response),
+          ),
         );
       }
     }
-    return response.ok ? success(body) : failure(errorFrom(response.status, body, text));
+    return response.ok ? success(body) : failure(errorFrom(response, body, text));
   }
 
   /** Sends a request whose successful answer is file contents, returned as a Blob. */
@@ -206,7 +226,7 @@ export class Transport {
     if (content instanceof Blob) {
       return success(content);
     }
-    return failure(errorFrom(response.status, parseJsonOrNull(content), content));
+    return failure(errorFrom(response, parseJsonOrNull(content), content));
   }
 
   /** Sends the request and reads the answer with `read`, turning a failed connection into an error. */
@@ -241,11 +261,23 @@ export class Transport {
 }
 
 /** Reads the gateway's `{error, message}` answer, or names the error after its status. */
-function errorFrom(status: number, body: unknown, text: string): BaseveoError {
+function errorFrom(response: Response, body: unknown, text: string): BaseveoError {
+  const { status } = response;
   const parsed = errorBodySchema.safeParse(body);
   return parsed.success
-    ? new BaseveoError(status, parsed.data.error, parsed.data.message, detailsFrom(body, true))
-    : new BaseveoError(status, `http_${String(status)}`, text);
+    ? new BaseveoError(
+        status,
+        parsed.data.error,
+        parsed.data.message,
+        detailsFrom(body, true),
+        requestIdOf(response),
+      )
+    : new BaseveoError(status, `http_${String(status)}`, text, {}, requestIdOf(response));
+}
+
+/** The gateway's `X-Request-Id`, or undefined when an answer came from somewhere else. */
+function requestIdOf(response: Response): string | undefined {
+  return response.headers.get('X-Request-Id') ?? undefined;
 }
 
 /** Decodes text as JSON, or returns null for anything else, such as an HTML error page. */

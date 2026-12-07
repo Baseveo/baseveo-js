@@ -129,6 +129,41 @@ describe('Transport', () => {
     expect(error?.details).toEqual({});
   });
 
+  it("keeps the gateway's request ID, to find the request in the logs", async () => {
+    const server = fakeFetch({
+      status: 500,
+      body: { error: 'internal_error', message: 'internal error' },
+      headers: { 'X-Request-Id': 'QJ5W2ZLNOJ2GK43UNFXW4ZDBMV' },
+    });
+    const transport = new Transport('https://demo.baseveo.dev', 'public-key', server.fetch);
+
+    const { error } = await transport.send({ method: 'GET', path: '/rest/v1/todos' });
+
+    expect(error?.requestId).toBe('QJ5W2ZLNOJ2GK43UNFXW4ZDBMV');
+  });
+
+  it('keeps the request ID of a failed download', async () => {
+    const server = fakeFetch({
+      status: 404,
+      body: { error: 'not_found', message: 'object not found' },
+      headers: { 'X-Request-Id': 'QJ5W2ZLNOJ2GK43UNFXW4ZDBMV' },
+    });
+    const transport = new Transport('https://demo.baseveo.dev', 'public-key', server.fetch);
+
+    const { error } = await transport.download({ method: 'GET', path: '/storage/v1/object/a/b' });
+
+    expect(error?.requestId).toBe('QJ5W2ZLNOJ2GK43UNFXW4ZDBMV');
+  });
+
+  it('has no request ID when no answer arrived', async () => {
+    const server = fakeFetch({ networkError: 'fetch failed' });
+    const transport = new Transport('https://demo.baseveo.dev', 'public-key', server.fetch);
+
+    const { error } = await transport.send({ method: 'GET', path: '/rest/v1/todos' });
+
+    expect(error?.requestId).toBeUndefined();
+  });
+
   it('reports an error without the usual shape by its status', async () => {
     const server = fakeFetch({ status: 500, body: { unexpected: true } });
     const transport = new Transport('https://demo.baseveo.dev', 'public-key', server.fetch);
