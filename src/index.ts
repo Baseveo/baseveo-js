@@ -10,8 +10,20 @@ export {
   type Credentials,
   type Session,
   type SessionStorage,
-  type User,
+  type Settings,
+  type SignOutScope,
+  type SignUpCredentials,
+  type UserUpdate,
 } from './auth.js';
+export {
+  AuthAdminClient,
+  type AdminUserUpdate,
+  type GeneratedLink,
+  type GenerateLinkParameters,
+  type ListUsersOptions,
+  type UserPage,
+} from './auth-admin.js';
+export { type Metadata, type User } from './auth-user.js';
 export {
   QueryBuilder,
   type ComparisonOperator,

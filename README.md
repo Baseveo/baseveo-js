@@ -43,15 +43,39 @@ if (error) {
 ## Authentification
 
 ```ts
-await baseveo.auth.signUp({ email, password }); // crée le compte et connecte
+await baseveo.auth.signUp({ email, password, data: { name: 'Alice' } }); // crée le compte et connecte
 await baseveo.auth.signInWithPassword({ email, password });
 const { data: user } = await baseveo.auth.getUser();
-await baseveo.auth.signOut();
+await baseveo.auth.updateUser({ data: { theme: 'dark', lang: null } }); // lang est retirée
+await baseveo.auth.updateUser({ email: newEmail }); // confirmé par le lien envoyé à newEmail
+await baseveo.auth.signOut(); // ou { scope: 'global' }, ou { scope: 'others' } qui garde celle-ci
+const { data: settings } = await baseveo.auth.getSettings(); // fournisseurs, emails, confirmation
 
 const unsubscribe = baseveo.auth.onAuthStateChange((event, session) => {
-  // SIGNED_IN, SIGNED_OUT ou TOKEN_REFRESHED
+  // SIGNED_IN, SIGNED_OUT, TOKEN_REFRESHED ou USER_UPDATED
 });
 ```
+
+`data` devient `user_metadata`, que l'utilisateur écrit lui-même ; `app_metadata` ne s'écrit qu'avec la clé `service_role`. Les deux sont limitées à 4 Kio et voyagent dans le jeton d'accès, où les politiques RLS les lisent par `baseveo.user_metadata()` et `baseveo.app_metadata()`. Seul `app_metadata` convient pour décider d'un accès. Un changement n'atteint le jeton qu'au renouvellement : appeler `refreshSession()` après `updateUser({ data })` pour que les politiques le voient. `updateUser` met à jour l'utilisateur de la session et annonce `USER_UPDATED`.
+
+Un changement d'adresse garde l'adresse actuelle jusqu'au lien envoyé à la nouvelle, qui est montrée en attendant dans `user.new_email`. Il demande l'envoi d'emails côté serveur (`email_disabled` sinon) et répond `rate_limited` s'il suit le précédent de moins d'une minute.
+
+### Administration
+
+Sur un serveur seulement, avec la clé `service_role` : les autres rôles reçoivent `forbidden`. Ces appels partent avec la clé d'API, même si un utilisateur est connecté sur ce client.
+
+```ts
+const admin = createClient({ url, apiKey: serviceRoleKey }).auth.admin;
+await admin.listUsers({ page: 1, perPage: 50, email: 'example.com' }); // { users, total }
+await admin.createUser({ email, password });
+await admin.getUserById(id);
+await admin.updateUserById(id, { appMetadata: { plan: 'pro' }, banDuration: '24h' });
+await admin.deleteUser(id, { soft: true }); // garde la ligne, libère l'adresse
+await admin.generateLink({ type: 'recovery', email }); // { action_link, email_otp, … }, sans email
+await admin.inviteUserByEmail(email, { data: { team: 'ops' } });
+```
+
+`updateUserById` accepte `email` (appliquée et confirmée aussitôt), `password` et `banDuration` (qui ferment toutes les sessions ; `none` lève le bannissement), `emailConfirm`, `userMetadata` et `appMetadata`. Un utilisateur banni reçoit `user_banned` à la connexion. `generateLink` demande `SITE_URL` côté serveur et prend `type` `signup` (avec `password`), `invite`, `magiclink`, `recovery` ou `email_change` (avec `newEmail`).
 
 Le jeton d'accès dure 15 minutes. Le SDK le renouvelle seul quand il lui reste moins de 30 secondes, avant la requête qui en a besoin, et une seule fois pour des appels simultanés. Un refresh refusé par le serveur déconnecte l'utilisateur ; une panne réseau garde la session.
 
@@ -175,6 +199,7 @@ BASEVEO_URL=http://localhost:8000 BASEVEO_ANON_KEY="$ANON_KEY" BASEVEO_SERVICE_R
 
 - Broadcast et présence, en attente du service. Envoi en plusieurs parties et suivi de progression pour les gros fichiers.
 - Appels `/rpc` en `GET` : en attente de `baseveo-rest`.
+- Liens et codes par email (`verify`, `resend`, `recover`, `otp`) et connexion OAuth : le service les sert, le SDK ne les appelle pas encore. Une inscription qui attend la confirmation de l'adresse échoue donc dans `signUp`, faute de session.
 - Synchronisation de la session entre onglets : deux onglets qui renouvellent en même temps réutilisent le même refresh token, et le serveur révoque alors la session.
 - Une valeur de liste `in` ne peut pas contenir de guillemet double, et `like` ne peut pas chercher un `*` littéral : la syntaxe du service n'a pas d'échappement.
 

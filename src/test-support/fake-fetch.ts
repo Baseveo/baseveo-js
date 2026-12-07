@@ -80,6 +80,24 @@ export function sessionBody(accessToken: string, refreshToken: string, expiresAt
     expires_in: 900,
     expires_at: expiresAt,
     refresh_token: refreshToken,
-    user: { id: 'alice-id', email: 'alice@example.com', created_at: '2026-12-04T10:00:00Z' },
+    user: userBody(),
+  };
+}
+
+/** A user as the auth service returns it, with `changes` over Alice's defaults. */
+export function userBody(changes: Record<string, unknown> = {}) {
+  return {
+    id: 'alice-id',
+    email: 'alice@example.com',
+    new_email: null,
+    created_at: '2026-12-04T10:00:00Z',
+    updated_at: '2026-12-04T10:00:00Z',
+    email_confirmed_at: null,
+    last_sign_in_at: '2026-12-04T10:00:00Z',
+    banned_until: null,
+    deleted_at: null,
+    user_metadata: {},
+    app_metadata: { provider: 'email', providers: ['email'] },
+    ...changes,
   };
 }

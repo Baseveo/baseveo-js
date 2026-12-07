@@ -2,7 +2,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 import type { AuthEvent, SessionStorage } from './auth.js';
 import { createClient } from './client.js';
-import { fakeFetch, sessionBody, type FakeAnswer } from './test-support/fake-fetch.js';
+import { fakeFetch, sessionBody, userBody, type FakeAnswer } from './test-support/fake-fetch.js';
 
 const now = new Date('2026-12-04T10:00:00Z');
 const nowInSeconds = now.getTime() / 1000;
@@ -69,6 +69,14 @@ describe('signing in', () => {
 
     expect(server.sent[0]?.url.pathname).toBe('/auth/v1/signup');
     expect(events).toEqual(['SIGNED_IN']);
+  });
+
+  it("sends sign-up data as the account's first metadata", async () => {
+    const { client, server } = clientWith([{ status: 201, body: freshSession }]);
+
+    await client.auth.signUp({ ...credentials, data: { name: 'Alice' } });
+
+    expect(server.sent[0]?.body).toEqual({ ...credentials, data: { name: 'Alice' } });
   });
 
   it('returns the refusal of a wrong password and stays signed out', async () => {
@@ -184,6 +192,34 @@ describe('signing out', () => {
     expect((await client.auth.getSession()).data).toBeNull();
   });
 
+  it('asks the server to end every session of the user', async () => {
+    const { client, server, events } = clientWith([
+      { status: 200, body: freshSession },
+      { status: 204 },
+    ]);
+    await client.auth.signInWithPassword(credentials);
+
+    await client.auth.signOut({ scope: 'global' });
+
+    expect(server.sent[1]?.url.search).toBe('?scope=global');
+    expect(events).toEqual(['SIGNED_IN', 'SIGNED_OUT']);
+  });
+
+  it('keeps this session when ending the others', async () => {
+    const { client, server, events } = clientWith([
+      { status: 200, body: freshSession },
+      { status: 204 },
+    ]);
+    await client.auth.signInWithPassword(credentials);
+
+    const { error } = await client.auth.signOut({ scope: 'others' });
+
+    expect(error).toBeNull();
+    expect(server.sent[1]?.url.search).toBe('?scope=others');
+    expect((await client.auth.getSession()).data?.access_token).toBe('alice-token');
+    expect(events).toEqual(['SIGNED_IN']);
+  });
+
   it('does nothing when nobody is signed in', async () => {
     const { client, server } = clientWith([]);
 
@@ -196,7 +232,7 @@ describe('signing out', () => {
 
 describe('reading the user', () => {
   it('asks the server with the access token', async () => {
-    const user = { id: 'alice-id', email: 'alice@example.com', created_at: '2026-12-04T10:00:00Z' };
+    const user = userBody();
     const { client, server } = clientWith([
       { status: 200, body: freshSession },
       { status: 200, body: user },
@@ -215,6 +251,95 @@ describe('reading the user', () => {
     const { error } = await client.auth.getUser();
 
     expect(error?.code).toBe('not_signed_in');
+  });
+});
+
+describe('updating the user', () => {
+  const updated = userBody({
+    new_email: 'alice@new.example.com',
+    user_metadata: { name: 'Alice' },
+  });
+
+  it('sends the changes with the access token', async () => {
+    const { client, server } = clientWith([
+      { status: 200, body: freshSession },
+      { status: 200, body: updated },
+    ]);
+    await client.auth.signInWithPassword(credentials);
+
+    const { data } = await client.auth.updateUser({
+      email: 'alice@new.example.com',
+      data: { name: 'Alice' },
+    });
+
+    expect(data).toEqual(updated);
+    expect(server.sent[1]?.method).toBe('PUT');
+    expect(server.sent[1]?.url.pathname).toBe('/auth/v1/user');
+    expect(server.sent[1]?.headers.authorization).toBe('Bearer alice-token');
+    expect(server.sent[1]?.body).toEqual({
+      email: 'alice@new.example.com',
+      data: { name: 'Alice' },
+    });
+  });
+
+  it("keeps the session's user current and announces it", async () => {
+    const storage = memoryStorage();
+    const { client, events } = clientWith(
+      [
+        { status: 200, body: freshSession },
+        { status: 200, body: updated },
+      ],
+      storage,
+    );
+    await client.auth.signInWithPassword(credentials);
+
+    await client.auth.updateUser({ data: { name: 'Alice' } });
+
+    expect((await client.auth.getSession()).data?.user).toEqual(updated);
+    expect(JSON.parse(storage.items.get('session') ?? 'null')).toMatchObject({ user: updated });
+    expect(events).toEqual(['SIGNED_IN', 'USER_UPDATED']);
+  });
+
+  it('returns the refusal and leaves the session as it was', async () => {
+    const { client, events } = clientWith([
+      { status: 200, body: freshSession },
+      {
+        status: 429,
+        body: { error: 'rate_limited', message: 'too soon', reason: 'email_sent_recently' },
+      },
+    ]);
+    await client.auth.signInWithPassword(credentials);
+
+    const { error } = await client.auth.updateUser({ email: 'alice@new.example.com' });
+
+    expect(error?.details.reason).toBe('email_sent_recently');
+    expect((await client.auth.getSession()).data?.user).toEqual(freshSession.user);
+    expect(events).toEqual(['SIGNED_IN']);
+  });
+
+  it('fails without a session', async () => {
+    const { client } = clientWith([]);
+
+    const { error } = await client.auth.updateUser({ data: { name: 'Alice' } });
+
+    expect(error?.code).toBe('not_signed_in');
+  });
+});
+
+describe('reading the settings', () => {
+  it('needs no session', async () => {
+    const settings = {
+      providers: ['email', 'github'],
+      email_enabled: true,
+      email_confirmation_required: false,
+    };
+    const { client, server } = clientWith([{ status: 200, body: settings }]);
+
+    const { data } = await client.auth.getSettings();
+
+    expect(data).toEqual(settings);
+    expect(server.sent[0]?.url.pathname).toBe('/auth/v1/settings');
+    expect(server.sent[0]?.headers.authorization).toBe('Bearer public-key');
   });
 });
 

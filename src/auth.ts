@@ -5,13 +5,9 @@
  */
 import { z } from 'zod';
 
+import { AuthAdminClient } from './auth-admin.js';
+import { userSchema, type Metadata, type User } from './auth-user.js';
 import { BaseveoError, failure, parseWith, success, type Result, type Transport } from './http.js';
-
-const userSchema = z.object({
-  id: z.string(),
-  email: z.string(),
-  created_at: z.string(),
-});
 
 const sessionSchema = z.object({
   access_token: z.string(),
@@ -23,8 +19,17 @@ const sessionSchema = z.object({
   user: userSchema,
 });
 
-/** An account of the project. */
-export type User = z.output<typeof userSchema>;
+const settingsSchema = z.object({
+  /** `email` when sign-in by password is open, then the configured OAuth providers. */
+  providers: z.array(z.string()),
+  /** Whether the server sends emails: links, codes and address changes need it. */
+  email_enabled: z.boolean(),
+  /** Whether sign-up waits for the address to be confirmed before opening a session. */
+  email_confirmation_required: z.boolean(),
+});
+
+/** How the project lets users in, for a sign-in screen to show the right choices. */
+export type Settings = z.output<typeof settingsSchema>;
 
 /** A signed-in session: a short-lived access token and the refresh token that renews it. */
 export type Session = z.output<typeof sessionSchema>;
@@ -35,8 +40,32 @@ export interface Credentials {
   password: string;
 }
 
+/** Email and password of a new account, with its first `user_metadata`. */
+export interface SignUpCredentials extends Credentials {
+  data?: Metadata;
+}
+
+/** What to change on the signed-in account; at least one field. */
+export interface UserUpdate {
+  /**
+   * Asks for a change of address, which only the link sent to the new one confirms. Until then
+   * the user keeps the current address and `new_email` shows the pending one.
+   */
+  email?: string;
+  /** Ends the other sessions and cancels a pending address change. */
+  password?: string;
+  /** Merged into `user_metadata`. */
+  data?: Metadata;
+}
+
+/**
+ * Which sessions sign-out ends: this one (`local`), every one of the user (`global`) or every
+ * one but this (`others`).
+ */
+export type SignOutScope = 'local' | 'global' | 'others';
+
 /** What happened to the session. */
-export type AuthEvent = 'SIGNED_IN' | 'SIGNED_OUT' | 'TOKEN_REFRESHED';
+export type AuthEvent = 'SIGNED_IN' | 'SIGNED_OUT' | 'TOKEN_REFRESHED' | 'USER_UPDATED';
 
 /** Called when the session changes; `session` is `null` after sign-out. */
 export type AuthListener = (event: AuthEvent, session: Session | null) => void;
@@ -65,28 +94,39 @@ export class AuthClient {
   // Shared by concurrent callers: the server revokes the whole session when a refresh token is
   // used twice, so two parallel refreshes would sign the user out.
   #refreshing: Promise<Result<Session>> | undefined;
+  /** Account administration; works only for a client created with the service role key. */
+  readonly admin: AuthAdminClient;
 
   constructor(transport: Transport, storage: SessionStorage | undefined, storageKey: string) {
     this.#transport = transport;
     this.#storage = storage;
     this.#storageKey = storageKey;
+    this.admin = new AuthAdminClient(transport);
   }
 
-  /** Creates an account and signs it in. */
-  async signUp(credentials: Credentials): Promise<Result<Session>> {
-    return this.#startSession('/auth/v1/signup', undefined, credentials);
+  /** Creates an account and signs it in. `data` becomes its `user_metadata`. */
+  async signUp(credentials: SignUpCredentials): Promise<Result<Session>> {
+    return this.#startSession('/auth/v1/signup', undefined, {
+      email: credentials.email,
+      password: credentials.password,
+      data: credentials.data,
+    });
   }
 
   /** Signs in with email and password. */
   async signInWithPassword(credentials: Credentials): Promise<Result<Session>> {
-    return this.#startSession('/auth/v1/token', 'password', credentials);
+    return this.#startSession('/auth/v1/token', 'password', {
+      email: credentials.email,
+      password: credentials.password,
+    });
   }
 
   /**
-   * Ends the session on the server and forgets it locally. The local session is dropped even if
-   * the server cannot be reached, so the user is signed out of this device in every case.
+   * Ends sessions on the server, this one by default. Unless `scope` is `others`, the local
+   * session is dropped even if the server cannot be reached, so the user is signed out of this
+   * device in every case.
    */
-  async signOut(): Promise<Result<null>> {
+  async signOut(options: { scope?: SignOutScope } = {}): Promise<Result<null>> {
     // A fresh token, because the server only revokes a session for a caller with a valid one.
     const current = await this.getSession();
     let error = current.error;
@@ -95,11 +135,14 @@ export class AuthClient {
         method: 'POST',
         path: '/auth/v1/logout',
         accessToken: current.data.access_token,
+        ...(options.scope === undefined
+          ? {}
+          : { query: new URLSearchParams({ scope: options.scope }) }),
       });
       error = response.error;
     }
     // A refused refresh has already signed the user out and told the listeners.
-    if (this.#session !== null) {
+    if (options.scope !== 'others' && this.#session !== null) {
       await this.#replaceSession(null, 'SIGNED_OUT');
     }
     return error === null ? success(null) : failure(error);
@@ -149,6 +192,44 @@ export class AuthClient {
     return response.error === null ? parseWith(userSchema, response.data) : failure(response.error);
   }
 
+  /**
+   * Changes the signed-in account and keeps the session's copy of the user current. The access
+   * token carries `user_metadata` as it was when issued: call `refreshSession` for policies to
+   * see new `data`.
+   */
+  async updateUser(update: UserUpdate): Promise<Result<User>> {
+    const session = await this.getSession();
+    if (session.error !== null) {
+      return failure(session.error);
+    }
+    if (session.data === null) {
+      return failure(new BaseveoError(401, 'not_signed_in', 'nobody is signed in'));
+    }
+    const response = await this.#transport.send({
+      method: 'PUT',
+      path: '/auth/v1/user',
+      accessToken: session.data.access_token,
+      body: { email: update.email, password: update.password, data: update.data },
+    });
+    if (response.error !== null) {
+      return failure(response.error);
+    }
+    const user = parseWith(userSchema, response.data);
+    // The session may have changed while the request ran: only the same one takes the new user.
+    if (user.error === null && this.#session?.access_token === session.data.access_token) {
+      await this.#replaceSession({ ...this.#session, user: user.data }, 'USER_UPDATED');
+    }
+    return user;
+  }
+
+  /** Reads how the project lets users in; needs no session. */
+  async getSettings(): Promise<Result<Settings>> {
+    const response = await this.#transport.send({ method: 'GET', path: '/auth/v1/settings' });
+    return response.error === null
+      ? parseWith(settingsSchema, response.data)
+      : failure(response.error);
+  }
+
   /** Calls `listener` on every session change. Returns a function that stops the calls. */
   onAuthStateChange(listener: AuthListener): () => void {
     this.#listeners.add(listener);
@@ -172,12 +253,12 @@ export class AuthClient {
   async #startSession(
     path: string,
     grantType: string | undefined,
-    credentials: Credentials,
+    body: Record<string, unknown>,
   ): Promise<Result<Session>> {
     const response = await this.#transport.send({
       method: 'POST',
       path,
-      body: { email: credentials.email, password: credentials.password },
+      body,
       ...(grantType === undefined ? {} : { query: new URLSearchParams({ grant_type: grantType }) }),
     });
     if (response.error !== null) {

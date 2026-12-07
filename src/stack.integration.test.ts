@@ -124,6 +124,92 @@ describe('the SDK against a running stack', () => {
   });
 });
 
+describe('accounts against a running stack', () => {
+  const service = createClient({ url, apiKey: serviceRoleKey });
+
+  async function signUpWith(data: Record<string, unknown>) {
+    const email = `${randomUUID()}@integration.test`;
+    const client = createClient({ url, apiKey: anonKey });
+    const { data: session, error } = await client.auth.signUp({ email, password, data });
+    expect(error).toBeNull();
+    return { client, email, id: session?.user.id ?? '' };
+  }
+
+  it('keeps sign-up data and merges updates into it', async () => {
+    const { client } = await signUpWith({ name: 'Carol', lang: 'fr' });
+
+    const updated = await client.auth.updateUser({ data: { lang: null, theme: 'dark' } });
+
+    expect(updated.error).toBeNull();
+    expect(updated.data?.user_metadata).toEqual({ name: 'Carol', theme: 'dark' });
+    expect(updated.data?.app_metadata).toEqual({ provider: 'email', providers: ['email'] });
+  });
+
+  it('carries app_metadata set by the service role into the renewed session', async () => {
+    const { client, id } = await signUpWith({});
+    const set = await service.auth.admin.updateUserById(id, { appMetadata: { plan: 'pro' } });
+
+    const renewed = await client.auth.refreshSession();
+
+    expect(set.error).toBeNull();
+    expect(renewed.data?.user.app_metadata).toMatchObject({ plan: 'pro' });
+  });
+
+  it('tells which ways to sign in are open', async () => {
+    const { data } = await createClient({ url, apiKey: anonKey }).auth.getSettings();
+
+    expect(data?.providers).toContain('email');
+  });
+
+  it('refuses an email change when the server sends no email', async () => {
+    const { client } = await signUpWith({});
+
+    const { error } = await client.auth.updateUser({ email: `${randomUUID()}@integration.test` });
+
+    expect(error?.code).toBe('email_disabled');
+  });
+
+  it('ends the other sessions and keeps this one', async () => {
+    const { client, email } = await signUpWith({});
+    const other = createClient({ url, apiKey: anonKey });
+    expect((await other.auth.signInWithPassword({ email, password })).error).toBeNull();
+
+    const { error } = await client.auth.signOut({ scope: 'others' });
+
+    expect(error).toBeNull();
+    expect((await client.auth.refreshSession()).error).toBeNull();
+    expect((await other.auth.refreshSession()).error?.code).toBe('invalid_grant');
+  });
+
+  it('refuses a banned user until the ban is lifted', async () => {
+    const { email, id } = await signUpWith({});
+    const signIn = () =>
+      createClient({ url, apiKey: anonKey }).auth.signInWithPassword({ email, password });
+
+    await service.auth.admin.updateUserById(id, { banDuration: '1h' });
+    const banned = await signIn();
+    await service.auth.admin.updateUserById(id, { banDuration: 'none' });
+    const lifted = await signIn();
+
+    expect(banned.error?.code).toBe('user_banned');
+    expect(lifted.error).toBeNull();
+  });
+
+  it('keeps a softly deleted account for the administrator only', async () => {
+    const { email, id } = await signUpWith({});
+
+    const deleted = await service.auth.admin.deleteUser(id, { soft: true });
+    const kept = await service.auth.admin.getUserById(id);
+    const listed = await service.auth.admin.listUsers({ email });
+
+    expect(deleted.error).toBeNull();
+    expect(kept.data?.deleted_at).not.toBeNull();
+    expect(kept.data?.email).toBe(`${id}@deleted.invalid`);
+    expect(listed.data).toEqual({ users: [], total: 0 });
+    expect((await service.auth.admin.deleteUser(id)).error).toBeNull();
+  });
+});
+
 describe('storage against a running stack', () => {
   const service = createClient({ url, apiKey: serviceRoleKey });
   // Unique per run, since buckets outlive the test when an assertion fails before cleanup.
