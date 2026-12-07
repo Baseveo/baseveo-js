@@ -1,6 +1,6 @@
 # baseveo-js
 
-SDK client TypeScript de Baseveo, publié sur npm sous `@baseveo/baseveo-js`. Il parle au gateway d'un projet : authentification (`/auth/v1`), tables (`/rest/v1`) et fichiers (`/storage/v1`).
+SDK client TypeScript de Baseveo, publié sur npm sous `@baseveo/baseveo-js`. Il parle au gateway d'un projet : authentification (`/auth/v1`), tables (`/rest/v1`), fichiers (`/storage/v1`) et temps réel (`/realtime/v1`).
 
 Fait partie de Baseveo, une plateforme backend-as-a-service open source. Choix de conception : `baseveo-docs/decisions/0005-sdk-js.md`.
 
