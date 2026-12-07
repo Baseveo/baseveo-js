@@ -158,9 +158,16 @@ export interface Upload {
   contentType: string;
 }
 
+/** A decoded JSON answer with the rows range the REST service reports. */
+export interface RowsReply {
+  body: unknown;
+  /** Such as `0-19/134`; null when the answer has none. */
+  contentRange: string | null;
+}
+
 /** What a single call to the gateway needs. */
 export interface Request {
-  method: 'GET' | 'POST' | 'PATCH' | 'DELETE';
+  method: 'GET' | 'POST' | 'PATCH' | 'PUT' | 'DELETE';
   /** Path under the project URL, starting with a slash, such as `/rest/v1/todos`. */
   path: string;
   query?: URLSearchParams;
@@ -188,6 +195,12 @@ export class Transport {
 
   /** Sends a request and returns its decoded JSON body, or `null` for an empty answer. */
   async send(request: Request): Promise<Result<unknown>> {
+    const reply = await this.sendForRows(request);
+    return reply.error === null ? success(reply.data.body) : failure(reply.error);
+  }
+
+  /** Sends a request like `send`, and also returns the `Content-Range` of the answer. */
+  async sendForRows(request: Request): Promise<Result<RowsReply>> {
     const exchanged = await this.#exchange(request, (response) => response.text());
     if (exchanged.error !== null) {
       return failure(exchanged.error);
@@ -211,7 +224,9 @@ export class Transport {
         );
       }
     }
-    return response.ok ? success(body) : failure(errorFrom(response, body, text));
+    return response.ok
+      ? success({ body, contentRange: response.headers.get('Content-Range') })
+      : failure(errorFrom(response, body, text));
   }
 
   /** Sends a request whose successful answer is file contents, returned as a Blob. */

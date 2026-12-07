@@ -165,3 +165,138 @@ describe('writing rows', () => {
     expect(server.sent[0]?.url.pathname).toBe('/rest/v1/..%2Fauth%2Fv1%2Fuser');
   });
 });
+
+describe('combining filters and reading relations', () => {
+  it('writes or groups and the parameters of an embedded relation', async () => {
+    const { client, server } = clientWith({ status: 200, body: [] });
+
+    await client
+      .from('posts')
+      .select('title,comments(body)')
+      .or('id.lt.3,and(title.eq.a,id.gt.8)')
+      .eq('comments.approved', true)
+      .or('body.ilike.*nice*,id.eq.1', { referencedTable: 'comments' })
+      .order('id', { ascending: false, referencedTable: 'comments' })
+      .range(0, 4, { referencedTable: 'comments' });
+
+    expect(sentQuery(server)).toBe(
+      '?select=title,comments(body)&or=(id.lt.3,and(title.eq.a,id.gt.8))&comments.approved=eq.true' +
+        '&comments.or=(body.ilike.*nice*,id.eq.1)&comments.order=id.desc&comments.offset=0&comments.limit=5',
+    );
+  });
+
+  it('turns a range into offset and limit', async () => {
+    const { client, server } = clientWith({ status: 200, body: [] });
+
+    await client.from('todos').select().range(20, 29);
+
+    expect(sentQuery(server)).toBe('?select=*&offset=20&limit=10');
+  });
+});
+
+describe('counting rows', () => {
+  it('asks for a count and reads it from Content-Range', async () => {
+    const { client, server } = clientWith({
+      status: 200,
+      body: [{ id: 1 }],
+      headers: { 'Content-Range': '0-0/134' },
+    });
+
+    const { data, count } = await client.from('todos').select('id', { count: 'exact' }).limit(1);
+
+    expect(server.sent[0]?.headers.prefer).toBe('count=exact');
+    expect(data).toEqual([{ id: 1 }]);
+    expect(count).toBe(134);
+  });
+
+  it('gives no count when none was asked for', async () => {
+    const { client } = clientWith({ status: 200, body: [], headers: { 'Content-Range': '*/*' } });
+
+    const { count } = await client.from('todos').select();
+
+    expect(count).toBeNull();
+  });
+});
+
+describe('single rows', () => {
+  it('asks for an object and returns it', async () => {
+    const { client, server } = clientWith({ status: 200, body: { id: 1 } });
+
+    const { data } = await client.from('todos').select().eq('id', 1).single();
+
+    expect(server.sent[0]?.headers.accept).toBe('application/vnd.baseveo.object+json');
+    expect(data).toEqual({ id: 1 });
+  });
+
+  it('reports a missing row to single', async () => {
+    const { client } = clientWith({
+      status: 404,
+      body: { error: 'not_found', reason: 'no_rows', message: 'no row matches the request' },
+    });
+
+    const { error } = await client.from('todos').select().eq('id', 9).single();
+
+    expect(error?.details.reason).toBe('no_rows');
+  });
+
+  it('turns a missing row into null for maybeSingle', async () => {
+    const { client } = clientWith({
+      status: 404,
+      body: { error: 'not_found', reason: 'no_rows', message: 'no row matches the request' },
+    });
+
+    const result = await client.from('todos').select().eq('id', 9).maybeSingle();
+
+    expect(result).toEqual({ data: null, error: null, count: null });
+  });
+
+  it('keeps other errors for maybeSingle', async () => {
+    const { client } = clientWith({
+      status: 406,
+      body: {
+        error: 'not_acceptable',
+        reason: 'multiple_rows',
+        message: 'several rows match the request',
+      },
+    });
+
+    const { error } = await client.from('todos').select().maybeSingle();
+
+    expect(error?.details.reason).toBe('multiple_rows');
+  });
+});
+
+describe('upserts and minimal writes', () => {
+  it('upserts on chosen columns', async () => {
+    const { client, server } = clientWith({ status: 201, body: [] });
+
+    await client
+      .from('members')
+      .upsert({ email: 'a@example.com', name: 'A' }, { onConflict: 'email' });
+
+    expect(server.sent[0]?.method).toBe('POST');
+    expect(server.sent[0]?.headers.prefer).toBe('resolution=merge-duplicates');
+    expect(sentQuery(server)).toBe('?on_conflict=email');
+  });
+
+  it('ignores existing rows and asks for nothing back', async () => {
+    const { client, server } = clientWith({ status: 201 });
+
+    const { data } = await client
+      .from('members')
+      .upsert([{ email: 'a@example.com' }], { ignoreDuplicates: true, returning: 'minimal' });
+
+    expect(server.sent[0]?.headers.prefer).toBe('resolution=ignore-duplicates, return=minimal');
+    expect(data).toEqual([]);
+  });
+
+  it('deletes without reading the rows back', async () => {
+    const { client, server } = clientWith({ status: 204 });
+
+    const { data, error } = await client.from('todos').delete({ returning: 'minimal' }).eq('id', 1);
+
+    expect(server.sent[0]?.headers.prefer).toBe('return=minimal');
+    expect(error).toBeNull();
+    expect(data).toEqual([]);
+  });
+});

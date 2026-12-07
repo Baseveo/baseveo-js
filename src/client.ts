@@ -7,7 +7,7 @@ import { z } from 'zod';
 
 import { AuthClient, type SessionStorage } from './auth.js';
 import { failure, Transport, type Fetch, type Request, type Result } from './http.js';
-import { anyRowSchema, QueryBuilder, type Send } from './rest.js';
+import { anyRowSchema, QueryBuilder, type Send, type SendRows } from './rest.js';
 import { openWebSocket, RealtimeClient, type OpenSocket } from './realtime.js';
 import { callFunction, type FunctionArguments, type FunctionDefinition } from './rpc.js';
 import { StorageClient, type Download } from './storage.js';
@@ -98,6 +98,8 @@ export function createClient(options: ClientOptions): BaseveoClient {
     return perform(token.data === undefined ? request : { ...request, accessToken: token.data });
   }
   const sendAsCaller: Send = (request) => asCaller(request, (prepared) => transport.send(prepared));
+  const sendRowsAsCaller: SendRows = (request) =>
+    asCaller(request, (prepared) => transport.sendForRows(prepared));
   const downloadAsCaller: Download = (request) =>
     asCaller(request, (prepared) => transport.download(prepared));
 
@@ -108,8 +110,8 @@ export function createClient(options: ClientOptions): BaseveoClient {
     rowSchema?: z.ZodType<Row>,
   ): QueryBuilder<Row> | QueryBuilder<Record<string, unknown>> {
     return rowSchema === undefined
-      ? new QueryBuilder(table, sendAsCaller, anyRowSchema)
-      : new QueryBuilder(table, sendAsCaller, rowSchema);
+      ? new QueryBuilder(table, sendRowsAsCaller, anyRowSchema)
+      : new QueryBuilder(table, sendRowsAsCaller, rowSchema);
   }
 
   function rpc(name: string, functionArguments?: FunctionArguments): Promise<Result<unknown>>;

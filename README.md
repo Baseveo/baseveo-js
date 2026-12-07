@@ -74,7 +74,28 @@ await baseveo.from('todos').update({ done: true }).eq('id', 4);
 await baseveo.from('todos').delete().eq('id', 4);
 ```
 
-Filtres : `eq`, `neq`, `gt`, `gte`, `lt`, `lte`, `like`, `ilike` (`%` ou `*` comme joker), `is` (`null`, `true`, `false`, `'unknown'`), `in`, et `not(colonne, opérateur, valeur)`. Plusieurs filtres se combinent par ET. `update` et `delete` exigent un filtre.
+Filtres : `eq`, `neq`, `gt`, `gte`, `lt`, `lte`, `like`, `ilike` (`%` ou `*` comme joker), `is` (`null`, `true`, `false`, `'unknown'`), `in`, et `not(colonne, opérateur, valeur)`. Plusieurs filtres se combinent par ET ; `or('age.lt.18,age.gt.65')` combine par OU, avec des groupes `and(…)` imbriqués. `update` et `delete` exigent un filtre.
+
+```ts
+// Relations, depuis les clés étrangères : objet pour l'auteur, tableau pour les commentaires.
+const { data, count } = await baseveo
+  .from('posts')
+  .select('title,author:users(email),comments(body)', { count: 'exact' })
+  .eq('comments.approved', true)
+  .order('id', { ascending: false, referencedTable: 'comments' })
+  .limit(3, { referencedTable: 'comments' })
+  .range(0, 19); // lignes 0 à 19 ; count : total des lignes qui passent les filtres
+
+const { data: todo } = await baseveo.from('todos').select().eq('id', 4).single(); // objet, erreur sinon
+const { data: maybe } = await baseveo.from('todos').select().eq('id', 4).maybeSingle(); // objet ou null
+
+await baseveo
+  .from('members')
+  .upsert({ email: 'a@example.com', name: 'Ada' }, { onConflict: 'email' });
+await baseveo.from('messages').insert({ body: 'bonjour' }, { returning: 'minimal' }); // sans relire
+```
+
+`upsert` met à jour les lignes dont la clé existe (ou les laisse avec `ignoreDuplicates: true`). `returning: 'minimal'` sur une écriture ne renvoie aucune ligne (`data` vaut `[]`) : le rôle n'a pas besoin de pouvoir lire la table. `single()` et `.maybeSingle()` sur une écriture l'annulent si elle ne touche pas exactement une ligne. Une écriture ne renvoie pas encore de relations.
 
 Sans schéma, une ligne est un `Record<string, unknown>`. Avec un schéma zod, chaque ligne est vérifiée et typée ; une ligne qui ne correspond pas donne une erreur `invalid_response` :
 
@@ -153,7 +174,7 @@ BASEVEO_URL=http://localhost:8000 BASEVEO_ANON_KEY="$ANON_KEY" BASEVEO_SERVICE_R
 ## Pas encore fait
 
 - Broadcast et présence, en attente du service. Envoi en plusieurs parties et suivi de progression pour les gros fichiers.
-- Relations imbriquées, filtres `or`, upsert, comptage, appels `/rpc` en `GET` : en attente de `baseveo-rest`.
+- Appels `/rpc` en `GET`, et relations renvoyées par une écriture : en attente de `baseveo-rest`. Remplacement d'une ligne par `PUT` : le service l'offre, pas encore le SDK.
 - Synchronisation de la session entre onglets : deux onglets qui renouvellent en même temps réutilisent le même refresh token, et le serveur révoque alors la session.
 - Une valeur de liste `in` ne peut pas contenir de guillemet double, et `like` ne peut pas chercher un `*` littéral : la syntaxe du service n'a pas d'échappement.
 
