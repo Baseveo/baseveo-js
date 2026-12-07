@@ -300,3 +300,19 @@ describe('upserts and minimal writes', () => {
     expect(data).toEqual([]);
   });
 });
+
+describe('replacing a row', () => {
+  it('sends the whole row with PUT, named by its key', async () => {
+    const { client, server } = clientWith({ status: 200, body: [{ key: 'theme', value: 'dark' }] });
+
+    const { data } = await client
+      .from('settings')
+      .replace({ key: 'theme', value: 'dark' })
+      .eq('key', 'theme');
+
+    expect(server.sent[0]?.method).toBe('PUT');
+    expect(server.sent[0]?.body).toEqual({ key: 'theme', value: 'dark' });
+    expect(sentQuery(server)).toBe('?key=eq.theme');
+    expect(data).toEqual([{ key: 'theme', value: 'dark' }]);
+  });
+});

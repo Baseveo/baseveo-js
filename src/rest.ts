@@ -135,6 +135,14 @@ export class QueryBuilder<Row> implements PromiseLike<QueryResult<Row[]>> {
     return this.#write('PATCH', values, options);
   }
 
+  /**
+   * Replaces a whole row, or creates it: name it with `eq` on every primary key column, and give
+   * every column in `row`, with the same key values.
+   */
+  replace(row: RowInput, options: WriteOptions = {}): this {
+    return this.#write('PUT', row, options);
+  }
+
   /** Deletes the filtered rows. The service refuses a delete without a filter. */
   delete(options: WriteOptions = {}): this {
     return this.#write('DELETE', undefined, options);

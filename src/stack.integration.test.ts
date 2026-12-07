@@ -59,6 +59,28 @@ describe('the SDK against a running stack', () => {
     expect(data).toEqual([]);
   });
 
+  it('counts, combines filters and reads single rows', async () => {
+    const other = `eggs ${randomUUID()}`;
+    expect(
+      (await alice.from('todos').insert({ title: other }, { returning: 'minimal' })).error,
+    ).toBeNull();
+
+    const counted = await alice
+      .from('todos')
+      .select('title', { count: 'exact' })
+      .or(`title.eq."${title}",title.eq."${other}"`)
+      .range(0, 0);
+    const single = await alice.from('todos').select('title').eq('title', other).single();
+    const missing = await alice.from('todos').select().eq('title', 'nothing').maybeSingle();
+    const several = await alice.from('todos').select().in('title', [title, other]).single();
+
+    expect(counted.data).toHaveLength(1);
+    expect(counted.count).toBe(2);
+    expect(single.data).toEqual({ title: other });
+    expect(missing).toEqual({ data: null, error: null, count: null });
+    expect(several.error?.details.reason).toBe('multiple_rows');
+  });
+
   it('refuses the table to anonymous callers', async () => {
     const anonymous = createClient({ url, apiKey: anonKey });
 

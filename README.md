@@ -95,7 +95,7 @@ await baseveo
 await baseveo.from('messages').insert({ body: 'bonjour' }, { returning: 'minimal' }); // sans relire
 ```
 
-`upsert` met à jour les lignes dont la clé existe (ou les laisse avec `ignoreDuplicates: true`). `returning: 'minimal'` sur une écriture ne renvoie aucune ligne (`data` vaut `[]`) : le rôle n'a pas besoin de pouvoir lire la table. `single()` et `.maybeSingle()` sur une écriture l'annulent si elle ne touche pas exactement une ligne. Une écriture ne renvoie pas encore de relations.
+`upsert` met à jour les lignes dont la clé existe (ou les laisse avec `ignoreDuplicates: true`). `returning: 'minimal'` sur une écriture ne renvoie aucune ligne (`data` vaut `[]`) : le rôle n'a pas besoin de pouvoir lire la table. `single()` et `.maybeSingle()` sur une écriture l'annulent si elle ne touche pas exactement une ligne. Une écriture renvoie aussi les relations demandées dans `select`. `replace(ligne).eq('id', 4)` remplace une ligne entière, ou la crée : toutes les colonnes, filtrées par la clé primaire.
 
 Sans schéma, une ligne est un `Record<string, unknown>`. Avec un schéma zod, chaque ligne est vérifiée et typée ; une ligne qui ne correspond pas donne une erreur `invalid_response` :
 
@@ -174,7 +174,7 @@ BASEVEO_URL=http://localhost:8000 BASEVEO_ANON_KEY="$ANON_KEY" BASEVEO_SERVICE_R
 ## Pas encore fait
 
 - Broadcast et présence, en attente du service. Envoi en plusieurs parties et suivi de progression pour les gros fichiers.
-- Appels `/rpc` en `GET`, et relations renvoyées par une écriture : en attente de `baseveo-rest`. Remplacement d'une ligne par `PUT` : le service l'offre, pas encore le SDK.
+- Appels `/rpc` en `GET` : en attente de `baseveo-rest`.
 - Synchronisation de la session entre onglets : deux onglets qui renouvellent en même temps réutilisent le même refresh token, et le serveur révoque alors la session.
 - Une valeur de liste `in` ne peut pas contenir de guillemet double, et `like` ne peut pas chercher un `*` littéral : la syntaxe du service n'a pas d'échappement.
 
