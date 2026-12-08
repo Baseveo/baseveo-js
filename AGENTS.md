@@ -26,7 +26,7 @@ Baseveo's TypeScript client SDK. It only talks to the gateway (`baseveo-gateway`
 - Every server response and every stored session goes through a zod schema before being used.
 - A request (table or file) whose token could not be refreshed fails: it never goes out anonymously instead.
 - Realtime follows the same rule: if the token cannot be refreshed, the connection is closed and subscriptions fail.
-- Only one refresh in flight at a time: the server revokes the session if a refresh token is used twice.
+- Only one refresh in flight at a time, across the tabs that share a storage key too (Web Locks), and the stored session is read again before refreshing: the server revokes the session if a refresh token is used twice.
 
 ## Conventions
 

@@ -97,8 +97,9 @@ export class AuthClient {
   readonly #listeners = new Set<AuthListener>();
   #session: Session | null = null;
   #loading: Promise<void> | undefined;
-  // Shared by concurrent callers: the server revokes the whole session when a refresh token is
-  // used twice, so two parallel refreshes would sign the user out.
+  // Shared by concurrent callers in this client; #acrossTabs does the same between the clients
+  // of a browser. The server revokes the whole session when a refresh token is used twice, so
+  // two parallel refreshes would sign the user out.
   #refreshing: Promise<Result<Session>> | undefined;
   /** Account administration; works only for a client created with the service role key. */
   readonly admin: AuthAdminClient;
@@ -205,10 +206,12 @@ export class AuthClient {
 
   /**
    * Exchanges the refresh token for a new session. A refused refresh token signs the user out,
-   * because the server has revoked the session.
+   * because the server has revoked the session. When another tab sharing the storage has
+   * already renewed the session, its session is taken instead; when it has signed out, this
+   * client signs out too.
    */
   async refreshSession(): Promise<Result<Session>> {
-    this.#refreshing ??= this.#refresh().finally(() => {
+    this.#refreshing ??= this.#acrossTabs(() => this.#refresh()).finally(() => {
       this.#refreshing = undefined;
     });
     return this.#refreshing;
@@ -313,9 +316,28 @@ export class AuthClient {
 
   async #refresh(): Promise<Result<Session>> {
     await this.#load();
-    const current = this.#session;
+    let current = this.#session;
     if (current === null) {
       return failure(new BaseveoError(401, 'not_signed_in', 'nobody is signed in'));
+    }
+    if (this.#storage !== undefined) {
+      // Another tab may have renewed or ended the session since this one read it: its refresh
+      // token would then be spent, and sending it again would make the server revoke the session.
+      const stored = await this.#readStoredSession(this.#storage);
+      if (stored === null) {
+        await this.#replaceSession(null, 'SIGNED_OUT');
+        return failure(new BaseveoError(401, 'not_signed_in', 'nobody is signed in'));
+      }
+      if (stored.refresh_token !== current.refresh_token) {
+        await this.#replaceSession(
+          stored,
+          stored.user.id === current.user.id ? 'TOKEN_REFRESHED' : 'SIGNED_IN',
+        );
+        if (stored.expires_at * 1000 - Date.now() > refreshMarginMilliseconds) {
+          return success(stored);
+        }
+        current = stored;
+      }
     }
     const response = await this.#transport.send({
       method: 'POST',
@@ -337,34 +359,53 @@ export class AuthClient {
     return session;
   }
 
+  /**
+   * Runs refresh while no other client sharing this storage key refreshes, through the Web Locks
+   * API, which tabs of the same origin share. Without a storage there is nothing to share, and
+   * a runtime without Web Locks, such as React Native, has no other tabs.
+   */
+  async #acrossTabs<T>(refresh: () => Promise<T>): Promise<T> {
+    // The DOM types claim navigator and its locks always exist, which is not true outside browsers.
+    const runtime: { navigator?: { locks?: LockManager } } = globalThis;
+    const locks = runtime.navigator?.locks;
+    if (this.#storage === undefined || locks === undefined) {
+      return refresh();
+    }
+    return locks.request(`baseveo-refresh-${this.#storageKey}`, refresh);
+  }
+
   /** Reads the stored session once, before the first operation that needs it. */
   async #load(): Promise<void> {
-    this.#loading ??= this.#readStoredSession();
+    this.#loading ??= this.#loadStoredSession();
     return this.#loading;
   }
 
-  async #readStoredSession(): Promise<void> {
-    if (this.#storage === undefined) {
-      return;
+  async #loadStoredSession(): Promise<void> {
+    if (this.#storage !== undefined) {
+      this.#session = await this.#readStoredSession(this.#storage);
     }
-    const stored = await this.#storage.getItem(this.#storageKey);
+  }
+
+  /** The stored session, or `null` when there is none or it is unusable. */
+  async #readStoredSession(storage: SessionStorage): Promise<Session | null> {
+    const stored = await storage.getItem(this.#storageKey);
     if (stored === null) {
-      return;
+      return null;
     }
     let value: unknown;
     try {
       value = JSON.parse(stored);
     } catch {
       // Damaged or written by something else: drop it rather than fail every call.
-      await this.#storage.removeItem(this.#storageKey);
-      return;
+      await storage.removeItem(this.#storageKey);
+      return null;
     }
     const parsed = sessionSchema.safeParse(value);
     if (parsed.success) {
-      this.#session = parsed.data;
-    } else {
-      await this.#storage.removeItem(this.#storageKey);
+      return parsed.data;
     }
+    await storage.removeItem(this.#storageKey);
+    return null;
   }
 
   async #replaceSession(session: Session | null, event: AuthEvent): Promise<void> {

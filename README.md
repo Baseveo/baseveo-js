@@ -117,7 +117,7 @@ await admin.deleteFactor({ userId: id, factorId }); // for a user who lost their
 
 `updateUserById` accepts `email` (applied and confirmed immediately), `password` and `banDuration` (which close all sessions; `none` lifts the ban), `emailConfirm`, `userMetadata` and `appMetadata`. A banned user receives `user_banned` on sign-in. `generateLink` requires `SITE_URL` on the server side and takes `type` `signup` (with `password`), `invite`, `magiclink`, `recovery` or `email_change` (with `newEmail`).
 
-The access token lasts 15 minutes. The SDK refreshes it on its own when less than 30 seconds remain, before the request that needs it, and only once for simultaneous calls. A refresh refused by the server signs the user out; a network failure keeps the session.
+The access token lasts 15 minutes. The SDK refreshes it on its own when less than 30 seconds remain, before the request that needs it, and only once for simultaneous calls. Tabs that share the same `storage` and `storageKey` refresh one at a time, through the Web Locks API: a tab whose session another tab has already renewed takes the new one instead of sending a spent refresh token, which would make the server revoke the session, and a tab whose session another tab has ended signs out (`SIGNED_OUT`). Another tab only notices these changes at its next refresh. A refresh refused by the server signs the user out; a network failure keeps the session.
 
 Table requests go out with the signed-in user's token, otherwise with the API key.
 
@@ -332,7 +332,7 @@ BASEVEO_URL=http://localhost:8000 BASEVEO_ANON_KEY="$ANON_KEY" BASEVEO_SERVICE_R
 
 - Multipart uploads and progress tracking for large files.
 - Email links and codes (`verify`, `resend`, `recover`, `otp`) and OAuth sign-in: the service serves them, the SDK does not call them yet. A sign-up that waits for address confirmation therefore fails in `signUp`, for lack of a session.
-- Session sync between tabs: two tabs that refresh at the same time reuse the same refresh token, and the server then revokes the session.
+- Live session sync between tabs: a tab learns of a sign-in, refresh or sign-out in another tab only at its own next refresh, not when it happens.
 - An `in` list value cannot contain a double quote, and `like` cannot search for a literal `*`: the service's syntax has no escaping.
 
 ## License
