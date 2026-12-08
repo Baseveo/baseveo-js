@@ -98,7 +98,29 @@ await baseveo.from('todos').update({ done: true }).eq('id', 4);
 await baseveo.from('todos').delete().eq('id', 4);
 ```
 
-Filtres : `eq`, `neq`, `gt`, `gte`, `lt`, `lte`, `like`, `ilike` (`%` ou `*` comme joker), `is` (`null`, `true`, `false`, `'unknown'`), `in`, et `not(colonne, opérateur, valeur)`. Plusieurs filtres se combinent par ET ; `or('age.lt.18,age.gt.65')` combine par OU, avec des groupes `and(…)` imbriqués. `update` et `delete` exigent un filtre.
+Filtres :
+
+- comparaison : `eq`, `neq`, `gt`, `gte`, `lt`, `lte`, `isDistinct`, `is` (`null`, `true`, `false`, `'unknown'`), `in` ;
+- texte : `like`, `ilike` (`%` ou `*` comme joker), `likeAnyOf`, `likeAllOf`, `ilikeAnyOf`, `ilikeAllOf`, `regexMatch`, `regexIMatch` ;
+- tableaux, plages et `jsonb` : `contains`, `containedBy`, `overlaps` (un tableau devient un tableau Postgres, un objet un document JSON), `rangeGt`, `rangeGte`, `rangeLt`, `rangeLte`, `rangeAdjacent` ;
+- plein texte : `textSearch(colonne, requête, { type: 'plain' | 'phrase' | 'websearch', config: 'french' })` ;
+- `not(colonne, opérateur, valeur)`, et `filter(colonne, opérateur, valeur)` pour écrire un filtre tel que le service le lit (`filter('tags', 'not.cs', '{urgent}')`).
+
+Plusieurs filtres se combinent par ET ; `or('age.lt.18,age.gt.65')` combine par OU, avec des groupes `and(…)` imbriqués. `update` et `delete` exigent un filtre. Un nom de colonne peut être un chemin JSON (`eq('data->>name', 'chat')`), aussi dans `select` et `order` ; `select('id::text,data->>age::int')` convertit.
+
+```ts
+await baseveo
+  .from('articles')
+  .select('id,title')
+  .textSearch('body', 'chat noir', { type: 'websearch', config: 'french' });
+await baseveo
+  .from('articles')
+  .select()
+  .contains('tags', ['chat', 'chien'])
+  .ilikeAnyOf('title', ['*lait*', '*œuf*']);
+```
+
+Un autre schéma exposé par `baseveo-rest` (`DB_SCHEMAS`) se vise avec `schema` : `baseveo.schema('api').from('todos')`, `baseveo.schema('api').rpc('stats')`.
 
 ```ts
 // Relations, depuis les clés étrangères : objet pour l'auteur, tableau pour les commentaires.
@@ -137,6 +159,19 @@ const { data: todo } = await baseveo.rpc(addTodoFunction, { title: 'lait' }); //
 ```
 
 `rpc` appelle une fonction Postgres par `POST /rest/v1/rpc/{nom}` avec ses arguments nommés. Une fonction qui renvoie un ensemble répond un tableau, une fonction `void` répond `null`. Une définition écrite par `baseveo gen types` type les arguments et le résultat, et vérifie le résultat. Les droits sont ceux de l'utilisateur connecté : voir `baseveo-rest/README.md` pour accorder `EXECUTE`.
+
+`{ get: true }` appelle en `GET`, arguments dans l'URL, dans une transaction en lecture seule : une fonction qui écrit échoue alors avec `method_not_allowed`. Un tableau en argument est envoyé en paramètre répété, ce qu'attend un argument `VARIADIC`.
+
+L'appel part quand on l'attend : avant, une fonction qui renvoie des lignes accepte `select`, les filtres, `order`, la pagination, `single()` et `maybeSingle()`, et `{ count }` compte ses lignes :
+
+```ts
+const { data, count } = await baseveo
+  .rpc('search_todos', { term: 'lait' }, z.array(todo), { get: true, count: 'exact' })
+  .select('id,title')
+  .eq('done', false)
+  .order('id', { ascending: false })
+  .range(0, 9);
+```
 
 ## Fichiers
 
@@ -256,7 +291,6 @@ BASEVEO_URL=http://localhost:8000 BASEVEO_ANON_KEY="$ANON_KEY" BASEVEO_SERVICE_R
 ## Pas encore fait
 
 - Envoi en plusieurs parties et suivi de progression pour les gros fichiers.
-- Appels `/rpc` en `GET` : en attente de `baseveo-rest`.
 - Liens et codes par email (`verify`, `resend`, `recover`, `otp`) et connexion OAuth : le service les sert, le SDK ne les appelle pas encore. Une inscription qui attend la confirmation de l'adresse échoue donc dans `signUp`, faute de session.
 - Synchronisation de la session entre onglets : deux onglets qui renouvellent en même temps réutilisent le même refresh token, et le serveur révoque alors la session.
 - Une valeur de liste `in` ne peut pas contenir de guillemet double, et `like` ne peut pas chercher un `*` littéral : la syntaxe du service n'a pas d'échappement.

@@ -7,9 +7,15 @@ import { z } from 'zod';
 
 import { AuthClient, type SessionStorage } from './auth.js';
 import { failure, Transport, type Fetch, type Request, type Result } from './http.js';
-import { anyRowSchema, QueryBuilder, type Send, type SendRows } from './rest.js';
+import { anyRowSchema, FilterBuilder, QueryBuilder, type Send, type SendRows } from './rest.js';
 import { openWebSocket, RealtimeClient, type OpenSocket } from './realtime.js';
-import { callFunction, type FunctionArguments, type FunctionDefinition } from './rpc.js';
+import {
+  callFunction,
+  type CallOptions,
+  type FunctionArguments,
+  type FunctionDefinition,
+  type ResultRow,
+} from './rpc.js';
 import { StorageClient, type Download } from './storage.js';
 
 const clientOptionsSchema = z.object({
@@ -34,12 +40,8 @@ export interface ClientOptions {
   openSocket?: OpenSocket;
 }
 
-/** A configured client for one Baseveo project. */
-export interface BaseveoClient {
-  /** Project URL without a trailing slash, so paths can be appended directly. */
-  readonly url: string;
-  /** Sign-up, sign-in and the current session. */
-  readonly auth: AuthClient;
+/** Tables and functions of one exposed schema. */
+export interface SchemaClient {
   /**
    * Starts a request on a table. Rows are plain objects; pass a zod schema to check them and
    * get them typed.
@@ -49,17 +51,35 @@ export interface BaseveoClient {
   /**
    * Calls a Postgres function with named arguments. Pass a zod schema to check the result and
    * get it typed, or a definition written by `baseveo gen types` to type the arguments too.
+   * The call is sent when awaited; a function that returns rows takes `select`, filters,
+   * `order`, pagination and `single()` before that.
    */
-  rpc(name: string, functionArguments?: FunctionArguments): Promise<Result<unknown>>;
+  rpc(
+    name: string,
+    functionArguments?: FunctionArguments,
+    options?: CallOptions,
+  ): FilterBuilder<unknown, unknown>;
   rpc<Output>(
     name: string,
     functionArguments: FunctionArguments,
     resultSchema: z.ZodType<Output>,
-  ): Promise<Result<Output>>;
+    options?: CallOptions,
+  ): FilterBuilder<ResultRow<Output>, Output>;
   rpc<Arguments extends FunctionArguments, Output>(
     definition: FunctionDefinition<Arguments, Output>,
     functionArguments: Arguments,
-  ): Promise<Result<Output>>;
+    options?: CallOptions,
+  ): FilterBuilder<ResultRow<Output>, Output>;
+}
+
+/** A configured client for one Baseveo project. */
+export interface BaseveoClient extends SchemaClient {
+  /** Project URL without a trailing slash, so paths can be appended directly. */
+  readonly url: string;
+  /** Sign-up, sign-in and the current session. */
+  readonly auth: AuthClient;
+  /** Tables and functions of another exposed schema than the service's default one. */
+  schema(name: string): SchemaClient;
   /** Buckets and files. */
   readonly storage: StorageClient;
   /** Row changes pushed as they are committed. */
@@ -103,44 +123,80 @@ export function createClient(options: ClientOptions): BaseveoClient {
   const downloadAsCaller: Download = (request) =>
     asCaller(request, (prepared) => transport.download(prepared));
 
-  function from(table: string): QueryBuilder<Record<string, unknown>>;
-  function from<Row>(table: string, rowSchema: z.ZodType<Row>): QueryBuilder<Row>;
-  function from<Row>(
-    table: string,
-    rowSchema?: z.ZodType<Row>,
-  ): QueryBuilder<Row> | QueryBuilder<Record<string, unknown>> {
-    return rowSchema === undefined
-      ? new QueryBuilder(table, sendRowsAsCaller, anyRowSchema)
-      : new QueryBuilder(table, sendRowsAsCaller, rowSchema);
-  }
+  /** The tables and functions of schema, or of the service's default one. */
+  function schemaClient(schema: string | undefined): SchemaClient {
+    const inSchema = schema === undefined ? {} : { schema };
 
-  function rpc(name: string, functionArguments?: FunctionArguments): Promise<Result<unknown>>;
-  function rpc<Output>(
-    name: string,
-    functionArguments: FunctionArguments,
-    resultSchema: z.ZodType<Output>,
-  ): Promise<Result<Output>>;
-  function rpc<Arguments extends FunctionArguments, Output>(
-    definition: FunctionDefinition<Arguments, Output>,
-    functionArguments: Arguments,
-  ): Promise<Result<Output>>;
-  function rpc<Output>(
-    target: string | FunctionDefinition<FunctionArguments, Output>,
-    functionArguments: FunctionArguments = {},
-    resultSchema?: z.ZodType<Output>,
-  ): Promise<Result<unknown>> {
-    if (typeof target !== 'string') {
-      return callFunction(sendAsCaller, target.name, functionArguments, target.returns);
+    function from(table: string): QueryBuilder<Record<string, unknown>>;
+    function from<Row>(table: string, rowSchema: z.ZodType<Row>): QueryBuilder<Row>;
+    function from<Row>(
+      table: string,
+      rowSchema?: z.ZodType<Row>,
+    ): QueryBuilder<Row> | QueryBuilder<Record<string, unknown>> {
+      const target = { path: `/rest/v1/${encodeURIComponent(table)}`, ...inSchema };
+      return rowSchema === undefined
+        ? new QueryBuilder(target, sendRowsAsCaller, anyRowSchema)
+        : new QueryBuilder(target, sendRowsAsCaller, rowSchema);
     }
-    return callFunction(sendAsCaller, target, functionArguments, resultSchema ?? z.unknown());
+
+    function rpc(
+      name: string,
+      functionArguments?: FunctionArguments,
+      options?: CallOptions,
+    ): FilterBuilder<unknown, unknown>;
+    function rpc<Output>(
+      name: string,
+      functionArguments: FunctionArguments,
+      resultSchema: z.ZodType<Output>,
+      options?: CallOptions,
+    ): FilterBuilder<ResultRow<Output>, Output>;
+    function rpc<Arguments extends FunctionArguments, Output>(
+      definition: FunctionDefinition<Arguments, Output>,
+      functionArguments: Arguments,
+      options?: CallOptions,
+    ): FilterBuilder<ResultRow<Output>, Output>;
+    function rpc<Output>(
+      target: string | FunctionDefinition<FunctionArguments, Output>,
+      functionArguments: FunctionArguments = {},
+      schemaOrOptions?: z.ZodType<Output> | CallOptions,
+      options: CallOptions = {},
+    ): FilterBuilder<unknown, unknown> {
+      if (typeof target !== 'string') {
+        const callOptions = isSchema(schemaOrOptions) ? options : (schemaOrOptions ?? {});
+        return callFunction(sendRowsAsCaller, target.name, functionArguments, target.returns, {
+          ...callOptions,
+          ...inSchema,
+        });
+      }
+      if (isSchema(schemaOrOptions)) {
+        return callFunction(sendRowsAsCaller, target, functionArguments, schemaOrOptions, {
+          ...options,
+          ...inSchema,
+        });
+      }
+      return callFunction(sendRowsAsCaller, target, functionArguments, z.unknown(), {
+        ...(schemaOrOptions ?? {}),
+        ...inSchema,
+      });
+    }
+
+    return { from, rpc };
   }
 
+  const defaultSchema = schemaClient(undefined);
   return {
     url,
     auth,
-    from,
-    rpc,
+    ...defaultSchema,
+    schema: schemaClient,
     storage: new StorageClient(url, sendAsCaller, downloadAsCaller),
     realtime: new RealtimeClient(url, settings.apiKey, auth, options.openSocket ?? openWebSocket),
   };
+}
+
+/** Tells a zod schema from call options: only a schema has `safeParse`. */
+function isSchema<Output>(
+  value: z.ZodType<Output> | CallOptions | undefined,
+): value is z.ZodType<Output> {
+  return value !== undefined && 'safeParse' in value;
 }

@@ -87,6 +87,36 @@ describe('the SDK against a running stack', () => {
     expect(several.error?.details.reason).toBe('multiple_rows');
   });
 
+  it('filters with patterns, regular expressions and full-text search', async () => {
+    const marker = randomUUID().replaceAll('-', '');
+    const titles = [`oat milk ${marker}`, `rice ${marker}`];
+    expect(
+      (await alice.from('todos').insert(titles.map((text) => ({ title: text })))).error,
+    ).toBeNull();
+
+    const anyOf = await alice
+      .from('todos')
+      .select('title')
+      .ilikeAnyOf('title', [`*MILK ${marker}`, `nothing`]);
+    const regex = await alice.from('todos').select('title').regexMatch('title', `^rice ${marker}$`);
+    const search = await alice
+      .from('todos')
+      .select('title')
+      .textSearch('title', `oat ${marker}`, { type: 'plain', config: 'english' });
+    const cast = await alice
+      .from('todos')
+      .select('id::text')
+      .eq('title', `rice ${marker}`)
+      .single();
+    const otherSchema = await alice.schema('not_exposed').from('todos').select();
+
+    expect(anyOf.data).toEqual([{ title: titles[0] }]);
+    expect(regex.data).toEqual([{ title: titles[1] }]);
+    expect(search.data).toEqual([{ title: titles[0] }]);
+    expect(typeof cast.data?.id).toBe('string');
+    expect(otherSchema.error?.details.reason).toBe('unknown_schema');
+  });
+
   it('refuses the table to anonymous callers', async () => {
     const anonymous = createClient({ url, apiKey: anonKey });
 

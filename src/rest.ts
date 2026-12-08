@@ -22,6 +22,24 @@ export type FilterValue = string | number | boolean;
 /** Comparison operators that take a single value. */
 export type ComparisonOperator = 'eq' | 'neq' | 'gt' | 'gte' | 'lt' | 'lte' | 'like' | 'ilike';
 
+/**
+ * A value compared with an array, a range or a `jsonb` column: an array becomes a Postgres
+ * array literal, an object a JSON document, and a string, such as a range `[1,5)`, is sent as
+ * it is.
+ */
+export type ContainerValue =
+  string | readonly (FilterValue | null)[] | Readonly<Record<string, unknown>>;
+
+/** How `textSearch` reads its query: `to_tsquery` syntax by default. */
+export type TextSearchType = 'plain' | 'phrase' | 'websearch';
+
+/** Options of `textSearch`. */
+export interface TextSearchOptions {
+  /** Text search configuration, such as `english`; the database default otherwise. */
+  config?: string;
+  type?: TextSearchType;
+}
+
 /** Values accepted by `is`. */
 export type IsValue = null | boolean | 'unknown';
 
@@ -70,28 +88,45 @@ export interface ReferencedTableOption {
 /** Media type that asks the service for a single row, as an object. */
 const objectMediaType = 'application/vnd.baseveo.object+json';
 
+/** Where a builder sends its request: a table or a function, in a schema or the default one. */
+export interface Target {
+  /** Path under the project URL, such as `/rest/v1/todos`. */
+  path: string;
+  /** Exposed schema to use; the service's first one when absent. */
+  schema?: string;
+}
+
 /**
- * One request on one table, built step by step and sent when awaited:
- * `await baseveo.from('todos').select('id,title').eq('done', false).limit(20)`.
- * Every method answers with the affected rows, as an array; `single()` and `maybeSingle()`
- * answer with one row.
+ * A read built step by step and sent when awaited: filters, order, pagination, counting and a
+ * single object. `from()` starts one on a table, `rpc()` on the rows a function returns.
  */
-export class QueryBuilder<Row> implements PromiseLike<QueryResult<Row[]>> {
-  readonly #table: string;
+export class FilterBuilder<Row, Data> implements PromiseLike<QueryResult<Data>> {
+  readonly #target: Target;
   readonly #send: SendRows;
   readonly #row: z.ZodType<Row>;
-  #method: Request['method'] = 'GET';
-  #body: unknown;
-  readonly #query = new URLSearchParams();
+  readonly #result: z.ZodType<Data>;
+  /** What the result is when the service sends no body, such as a write with `minimal`. */
+  readonly #empty: unknown;
+  protected method: Request['method'] = 'GET';
+  protected body: unknown;
+  protected readonly query = new URLSearchParams();
+  protected readonly preferences = new Map<string, string>();
   readonly #orders = new Map<string, string[]>();
-  readonly #preferences = new Map<string, string>();
   // A filter that cannot be written is reported when the request runs, so the chain stays fluent.
   #invalid: BaseveoError | undefined;
 
-  constructor(table: string, send: SendRows, rowSchema: z.ZodType<Row>) {
-    this.#table = table;
+  constructor(
+    target: Target,
+    send: SendRows,
+    rowSchema: z.ZodType<Row>,
+    resultSchema: z.ZodType<Data>,
+    empty: unknown,
+  ) {
+    this.#target = target;
     this.#send = send;
     this.#row = rowSchema;
+    this.#result = resultSchema;
+    this.#empty = empty;
   }
 
   /**
@@ -100,52 +135,11 @@ export class QueryBuilder<Row> implements PromiseLike<QueryResult<Row[]>> {
    * the columns of the rows it returns. `count` asks a read for the number of matching rows.
    */
   select(columns = '*', options: { count?: CountMode } = {}): this {
-    this.#query.set('select', columns);
+    this.query.set('select', columns);
     if (options.count !== undefined) {
-      this.#preferences.set('count', options.count);
+      this.preferences.set('count', options.count);
     }
     return this;
-  }
-
-  /**
-   * Inserts one row or several. In a batch, a column missing from a row gets its default value,
-   * even when other rows set it.
-   */
-  insert(rows: RowInput | readonly RowInput[], options: WriteOptions = {}): this {
-    return this.#write('POST', rows, options);
-  }
-
-  /**
-   * Inserts rows, or updates those whose key already exists with the columns sent (or leaves
-   * them as they are with `ignoreDuplicates`).
-   */
-  upsert(rows: RowInput | readonly RowInput[], options: UpsertOptions = {}): this {
-    this.#preferences.set(
-      'resolution',
-      options.ignoreDuplicates === true ? 'ignore-duplicates' : 'merge-duplicates',
-    );
-    if (options.onConflict !== undefined) {
-      this.#query.set('on_conflict', options.onConflict);
-    }
-    return this.#write('POST', rows, options);
-  }
-
-  /** Updates the filtered rows with `values`. The service refuses an update without a filter. */
-  update(values: RowInput, options: WriteOptions = {}): this {
-    return this.#write('PATCH', values, options);
-  }
-
-  /**
-   * Replaces a whole row, or creates it: name it with `eq` on every primary key column, and give
-   * every column in `row`, with the same key values.
-   */
-  replace(row: RowInput, options: WriteOptions = {}): this {
-    return this.#write('PUT', row, options);
-  }
-
-  /** Deletes the filtered rows. The service refuses a delete without a filter. */
-  delete(options: WriteOptions = {}): this {
-    return this.#write('DELETE', undefined, options);
   }
 
   /** Keeps rows where `column` equals `value`. */
@@ -199,6 +193,99 @@ export class QueryBuilder<Row> implements PromiseLike<QueryResult<Row[]>> {
     return list === undefined ? this : this.#add(column, `in.${list}`);
   }
 
+  /** Keeps rows where `column` matches the POSIX regular expression `pattern`, case-sensitively. */
+  regexMatch(column: string, pattern: string): this {
+    return this.#add(column, `match.${pattern}`);
+  }
+
+  /** Keeps rows where `column` matches the POSIX regular expression `pattern`, ignoring case. */
+  regexIMatch(column: string, pattern: string): this {
+    return this.#add(column, `imatch.${pattern}`);
+  }
+
+  /** Keeps rows where `column` is distinct from `value`: `IS DISTINCT FROM`, where null is a value. */
+  isDistinct(column: string, value: FilterValue): this {
+    return this.#add(column, `isdistinct.${String(value)}`);
+  }
+
+  /** Keeps rows where the array, range or `jsonb` in `column` contains `value`. */
+  contains(column: string, value: ContainerValue): this {
+    return this.#add(column, `cs.${containerLiteral(value)}`);
+  }
+
+  /** Keeps rows where the array, range or `jsonb` in `column` is contained in `value`. */
+  containedBy(column: string, value: ContainerValue): this {
+    return this.#add(column, `cd.${containerLiteral(value)}`);
+  }
+
+  /** Keeps rows where the array or range in `column` shares an element with `value`. */
+  overlaps(column: string, value: string | readonly (FilterValue | null)[]): this {
+    return this.#add(column, `ov.${containerLiteral(value)}`);
+  }
+
+  /** Keeps rows where the range in `column` is strictly after `range`. */
+  rangeGt(column: string, range: string): this {
+    return this.#add(column, `sr.${range}`);
+  }
+
+  /** Keeps rows where the range in `column` does not extend to the left of `range`. */
+  rangeGte(column: string, range: string): this {
+    return this.#add(column, `nxl.${range}`);
+  }
+
+  /** Keeps rows where the range in `column` is strictly before `range`. */
+  rangeLt(column: string, range: string): this {
+    return this.#add(column, `sl.${range}`);
+  }
+
+  /** Keeps rows where the range in `column` does not extend to the right of `range`. */
+  rangeLte(column: string, range: string): this {
+    return this.#add(column, `nxr.${range}`);
+  }
+
+  /** Keeps rows where the range in `column` is adjacent to `range`. */
+  rangeAdjacent(column: string, range: string): this {
+    return this.#add(column, `adj.${range}`);
+  }
+
+  /**
+   * Full-text search: keeps rows where `column`, a `tsvector` or any text, matches `query`.
+   * `type` chooses how the query is read; `config` the text search configuration.
+   */
+  textSearch(column: string, query: string, options: TextSearchOptions = {}): this {
+    const operator = textSearchOperators[options.type ?? 'default'];
+    const configuration = options.config === undefined ? '' : `(${options.config})`;
+    return this.#add(column, `${operator}${configuration}.${query}`);
+  }
+
+  /** Keeps rows where `column` matches any of `patterns`; `*` stands for any characters. */
+  likeAnyOf(column: string, patterns: readonly string[]): this {
+    return this.#add(column, `like(any).${arrayLiteral(patterns)}`);
+  }
+
+  /** Keeps rows where `column` matches all of `patterns`. */
+  likeAllOf(column: string, patterns: readonly string[]): this {
+    return this.#add(column, `like(all).${arrayLiteral(patterns)}`);
+  }
+
+  /** Keeps rows where `column` matches any of `patterns`, ignoring case. */
+  ilikeAnyOf(column: string, patterns: readonly string[]): this {
+    return this.#add(column, `ilike(any).${arrayLiteral(patterns)}`);
+  }
+
+  /** Keeps rows where `column` matches all of `patterns`, ignoring case. */
+  ilikeAllOf(column: string, patterns: readonly string[]): this {
+    return this.#add(column, `ilike(all).${arrayLiteral(patterns)}`);
+  }
+
+  /**
+   * Adds a filter as the service reads it, for operators without a method of their own:
+   * `.filter('tags', 'not.cs', '{urgent}')`, `.filter('id', 'eq(any)', '{1,2}')`.
+   */
+  filter(column: string, operator: string, value: string): this {
+    return this.#add(column, `${operator}.${value}`);
+  }
+
   /** Keeps rows that do not match the filter, for example `.not('done', 'is', true)`. */
   not(column: string, operator: ComparisonOperator, value: FilterValue): this;
   not(column: string, operator: 'is', value: IsValue): this;
@@ -236,19 +323,19 @@ export class QueryBuilder<Row> implements PromiseLike<QueryResult<Row[]>> {
     const name = this.#name('order', options);
     const items = [...(this.#orders.get(name) ?? []), item];
     this.#orders.set(name, items);
-    this.#query.set(name, items.join(','));
+    this.query.set(name, items.join(','));
     return this;
   }
 
   /** Returns at most `count` rows; the service also caps reads at its `MAX_ROWS`. */
   limit(count: number, options: ReferencedTableOption = {}): this {
-    this.#query.set(this.#name('limit', options), String(count));
+    this.query.set(this.#name('limit', options), String(count));
     return this;
   }
 
   /** Skips the first `count` rows. */
   offset(count: number, options: ReferencedTableOption = {}): this {
-    this.#query.set(this.#name('offset', options), String(count));
+    this.query.set(this.#name('offset', options), String(count));
     return this;
   }
 
@@ -297,7 +384,7 @@ export class QueryBuilder<Row> implements PromiseLike<QueryResult<Row[]>> {
   }
 
   /** Sends the request. Awaiting the builder calls this. */
-  async execute(): Promise<QueryResult<Row[]>> {
+  async execute(): Promise<QueryResult<Data>> {
     if (this.#invalid !== undefined) {
       return { ...failure(this.#invalid), count: null };
     }
@@ -307,12 +394,12 @@ export class QueryBuilder<Row> implements PromiseLike<QueryResult<Row[]>> {
     }
     const count = countOf(reply.data.contentRange);
     // A write with returning: 'minimal' answers without a body.
-    const rows = reply.data.body ?? [];
-    return { ...parseWith(z.array(this.#row), rows), count };
+    const body = reply.data.body ?? this.#empty;
+    return { ...parseWith(this.#result, body), count };
   }
 
-  then<Fulfilled = QueryResult<Row[]>, Rejected = never>(
-    onFulfilled?: ((value: QueryResult<Row[]>) => Fulfilled | PromiseLike<Fulfilled>) | null,
+  then<Fulfilled = QueryResult<Data>, Rejected = never>(
+    onFulfilled?: ((value: QueryResult<Data>) => Fulfilled | PromiseLike<Fulfilled>) | null,
     onRejected?: ((reason: unknown) => Rejected | PromiseLike<Rejected>) | null,
   ): PromiseLike<Fulfilled | Rejected> {
     return this.execute().then(onFulfilled, onRejected);
@@ -325,28 +412,23 @@ export class QueryBuilder<Row> implements PromiseLike<QueryResult<Row[]>> {
 
   #request(single: boolean): Request {
     const headers: Record<string, string> = {};
-    if (this.#preferences.size > 0) {
-      headers.Prefer = [...this.#preferences].map(([name, value]) => `${name}=${value}`).join(', ');
+    if (this.preferences.size > 0) {
+      headers.Prefer = [...this.preferences].map(([name, value]) => `${name}=${value}`).join(', ');
     }
     if (single) {
       headers.Accept = objectMediaType;
     }
-    return {
-      method: this.#method,
-      path: `/rest/v1/${encodeURIComponent(this.#table)}`,
-      query: this.#query,
-      headers,
-      ...(this.#body === undefined ? {} : { body: this.#body }),
-    };
-  }
-
-  #write(method: Request['method'], body: unknown, options: WriteOptions): this {
-    this.#method = method;
-    this.#body = body;
-    if (options.returning !== undefined) {
-      this.#preferences.set('return', options.returning);
+    if (this.#target.schema !== undefined) {
+      // The service reads the schema of a read from Accept-Profile, of a write from Content-Profile.
+      headers[this.method === 'GET' ? 'Accept-Profile' : 'Content-Profile'] = this.#target.schema;
     }
-    return this;
+    return {
+      method: this.method,
+      path: this.#target.path,
+      query: this.query,
+      headers,
+      ...(this.body === undefined ? {} : { body: this.body }),
+    };
   }
 
   /** Names a parameter of the table read, or of the relation `referencedTable`. */
@@ -362,7 +444,7 @@ export class QueryBuilder<Row> implements PromiseLike<QueryResult<Row[]>> {
 
   #add(column: string, expression: string): this {
     // Appended, not set: two filters on one column (a range) both apply.
-    this.#query.append(column, expression);
+    this.query.append(column, expression);
     return this;
   }
 
@@ -384,6 +466,100 @@ export class QueryBuilder<Row> implements PromiseLike<QueryResult<Row[]>> {
     }
     return `(${items.join(',')})`;
   }
+}
+
+/**
+ * One request on one table, built step by step and sent when awaited:
+ * `await baseveo.from('todos').select('id,title').eq('done', false).limit(20)`.
+ * Every method answers with the affected rows, as an array; `single()` and `maybeSingle()`
+ * answer with one row.
+ */
+export class QueryBuilder<Row> extends FilterBuilder<Row, Row[]> {
+  constructor(target: Target, send: SendRows, rowSchema: z.ZodType<Row>) {
+    super(target, send, rowSchema, z.array(rowSchema), []);
+  }
+
+  /**
+   * Inserts one row or several. In a batch, a column missing from a row gets its default value,
+   * even when other rows set it.
+   */
+  insert(rows: RowInput | readonly RowInput[], options: WriteOptions = {}): this {
+    return this.write('POST', rows, options);
+  }
+
+  /**
+   * Inserts rows, or updates those whose key already exists with the columns sent (or leaves
+   * them as they are with `ignoreDuplicates`).
+   */
+  upsert(rows: RowInput | readonly RowInput[], options: UpsertOptions = {}): this {
+    this.preferences.set(
+      'resolution',
+      options.ignoreDuplicates === true ? 'ignore-duplicates' : 'merge-duplicates',
+    );
+    if (options.onConflict !== undefined) {
+      this.query.set('on_conflict', options.onConflict);
+    }
+    return this.write('POST', rows, options);
+  }
+
+  /** Updates the filtered rows with `values`. The service refuses an update without a filter. */
+  update(values: RowInput, options: WriteOptions = {}): this {
+    return this.write('PATCH', values, options);
+  }
+
+  /**
+   * Replaces a whole row, or creates it: name it with `eq` on every primary key column, and give
+   * every column in `row`, with the same key values.
+   */
+  replace(row: RowInput, options: WriteOptions = {}): this {
+    return this.write('PUT', row, options);
+  }
+
+  /** Deletes the filtered rows. The service refuses a delete without a filter. */
+  delete(options: WriteOptions = {}): this {
+    return this.write('DELETE', undefined, options);
+  }
+
+  protected write(method: Request['method'], body: unknown, options: WriteOptions): this {
+    this.method = method;
+    this.body = body;
+    if (options.returning !== undefined) {
+      this.preferences.set('return', options.returning);
+    }
+    return this;
+  }
+}
+
+const textSearchOperators = {
+  default: 'fts',
+  plain: 'plfts',
+  phrase: 'phfts',
+  websearch: 'wfts',
+} as const satisfies Record<TextSearchType | 'default', string>;
+
+/** Writes a value for an array, range or jsonb operator. */
+function containerLiteral(value: ContainerValue): string {
+  if (typeof value === 'string') {
+    return value;
+  }
+  return Array.isArray(value) ? arrayLiteral(value) : JSON.stringify(value);
+}
+
+/**
+ * Writes a Postgres array literal, `{a,b,"c d"}`: elements that are empty, `NULL`, or hold a
+ * brace, comma, quote, backslash or space are quoted, with quotes and backslashes escaped.
+ */
+function arrayLiteral(values: readonly (FilterValue | null)[]): string {
+  const items = values.map((value) => {
+    if (value === null) {
+      return 'NULL';
+    }
+    const text = String(value);
+    return text === '' || /^null$/i.test(text) || /[{}",\\\s]/.test(text)
+      ? `"${text.replace(/[\\"]/g, (character) => `\\${character}`)}"`
+      : text;
+  });
+  return `{${items.join(',')}}`;
 }
 
 /** Reads the total of a `Content-Range` such as `0-19/134`; null when it was not counted. */

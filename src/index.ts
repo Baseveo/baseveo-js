@@ -2,7 +2,12 @@
  * Baseveo client SDK.
  * @module
  */
-export { createClient, type BaseveoClient, type ClientOptions } from './client.js';
+export {
+  createClient,
+  type BaseveoClient,
+  type ClientOptions,
+  type SchemaClient,
+} from './client.js';
 export {
   AuthClient,
   type AuthEvent,
@@ -25,13 +30,24 @@ export {
 } from './auth-admin.js';
 export { type Metadata, type User } from './auth-user.js';
 export {
+  FilterBuilder,
   QueryBuilder,
   type ComparisonOperator,
+  type ContainerValue,
+  type CountMode,
   type FilterValue,
   type IsValue,
+  type QueryResult,
   type RowInput,
+  type TextSearchOptions,
+  type TextSearchType,
 } from './rest.js';
-export { type FunctionArguments, type FunctionDefinition } from './rpc.js';
+export {
+  type CallOptions,
+  type FunctionArguments,
+  type FunctionDefinition,
+  type ResultRow,
+} from './rpc.js';
 export {
   BucketClient,
   StorageClient,
