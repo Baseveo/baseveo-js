@@ -1,0 +1,4 @@
+# Findings of gitleaks that are not secrets, by fingerprint (commit:file:rule:line).
+# Made-up signed URL tokens in the storage tests.
+646c5cb19cd5b4972469d4a72ca5548d8efd639c:src/storage.test.ts:generic-api-key:187
+646c5cb19cd5b4972469d4a72ca5548d8efd639c:src/storage.test.ts:generic-api-key:196
