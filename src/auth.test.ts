@@ -47,6 +47,7 @@ beforeEach(() => {
 
 afterEach(() => {
   vi.useRealTimers();
+  vi.unstubAllGlobals();
 });
 
 describe('signing in', () => {
@@ -392,6 +393,90 @@ describe('storing the session', () => {
     await client.auth.signOut();
 
     expect(storage.items.has('session')).toBe(false);
+  });
+});
+
+describe('sharing the session between tabs', () => {
+  // Renewed by another tab: valid 15 minutes after the clock has moved past the first token.
+  const renewedLaterSession = sessionBody('renewed-token', 'renewed-refresh', nowInSeconds + 1800);
+
+  /** Two clients on the same storage and server, as two tabs of one browser. */
+  async function twoTabsSignedIn(answers: FakeAnswer[]) {
+    const storage = memoryStorage({ session: JSON.stringify(freshSession) });
+    const server = fakeFetch(...answers);
+    const [first, second] = [0, 1].map(() =>
+      createClient({
+        url: 'https://demo.baseveo.dev',
+        apiKey: 'public-key',
+        fetch: server.fetch,
+        storage,
+        storageKey: 'session',
+      }),
+    );
+    if (first === undefined || second === undefined) {
+      throw new Error('two clients expected');
+    }
+    const secondEvents: AuthEvent[] = [];
+    second.auth.onAuthStateChange((event) => secondEvents.push(event));
+    // Both tabs read the stored session, then its access token nears its expiry.
+    await first.auth.getSession();
+    await second.auth.getSession();
+    vi.setSystemTime(now.getTime() + 890_000);
+    return { first, second, server, storage, secondEvents };
+  }
+
+  it('takes the session another tab has renewed instead of reusing its refresh token', async () => {
+    const { first, second, server, secondEvents } = await twoTabsSignedIn([
+      { status: 200, body: renewedLaterSession },
+    ]);
+    await first.auth.getSession();
+
+    const { data } = await second.auth.getSession();
+
+    expect(data?.access_token).toBe('renewed-token');
+    expect(server.sent).toHaveLength(1);
+    expect(secondEvents).toEqual(['TOKEN_REFRESHED']);
+  });
+
+  it('renews only once when two tabs need a new token at the same time', async () => {
+    const { first, second, server } = await twoTabsSignedIn([
+      { status: 200, body: renewedLaterSession },
+    ]);
+
+    const results = await Promise.all([first.auth.getSession(), second.auth.getSession()]);
+
+    expect(results.map((result) => result.data?.access_token)).toEqual([
+      'renewed-token',
+      'renewed-token',
+    ]);
+    expect(server.sent).toHaveLength(1);
+  });
+
+  it('signs out a tab whose session another tab has ended', async () => {
+    const { first, second, server, secondEvents } = await twoTabsSignedIn([
+      { status: 200, body: renewedLaterSession },
+      { status: 204 },
+    ]);
+    await first.auth.signOut();
+
+    const { error } = await second.auth.getSession();
+
+    expect(error?.code).toBe('not_signed_in');
+    expect(server.sent.map((request) => request.url.pathname)).toEqual([
+      '/auth/v1/token',
+      '/auth/v1/logout',
+    ]);
+    expect(secondEvents).toEqual(['SIGNED_OUT']);
+  });
+
+  it('still renews the token where the runtime has no Web Locks', async () => {
+    vi.stubGlobal('navigator', {});
+    const storage = memoryStorage({ session: JSON.stringify(expiringSession) });
+    const { client } = clientWith([{ status: 200, body: renewedSession }], storage);
+
+    const { data } = await client.auth.getSession();
+
+    expect(data?.access_token).toBe('renewed-token');
   });
 });
 
