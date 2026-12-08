@@ -1,35 +1,35 @@
 # baseveo-js
 
-SDK client TypeScript de Baseveo, publié sur npm sous `@baseveo/baseveo-js`. Il parle au gateway d'un projet : authentification (`/auth/v1`), tables (`/rest/v1`), fichiers (`/storage/v1`) et temps réel (`/realtime/v1`).
+Baseveo's TypeScript client SDK, published on npm as `@baseveo/baseveo-js`. It talks to a project's gateway: authentication (`/auth/v1`), tables (`/rest/v1`), files (`/storage/v1`) and realtime (`/realtime/v1`).
 
-Fait partie de Baseveo, une plateforme backend-as-a-service open source. Choix de conception : `baseveo-docs/decisions/0005-sdk-js.md`.
+Part of Baseveo, an open source backend-as-a-service platform. Design choices: `baseveo-docs/decisions/0005-js-sdk.md`.
 
-## Démarrer
+## Getting started
 
 ```ts
 import { createClient } from '@baseveo/baseveo-js';
 
 const baseveo = createClient({
   url: 'http://localhost:8000',
-  apiKey: '<clé anon>',
-  storage: localStorage, // optionnel : garde la session entre deux chargements
+  apiKey: '<anon key>',
+  storage: localStorage, // optional: keeps the session between page loads
 });
 ```
 
-La clé anon peut être livrée dans une app. La clé `service_role` contourne la RLS : uniquement côté serveur.
+The anon key can ship in an app. The `service_role` key bypasses RLS: server side only.
 
-## Résultats et erreurs
+## Results and errors
 
-Chaque appel renvoie `{ data, error }`, jamais les deux. Les erreurs du serveur ou du réseau ne lèvent pas d'exception : `error` est un `BaseveoError` avec `status` (0 sans réponse), `code` (`invalid_grant`, `permission_denied`, `network_error`…), `message`, `details` et `requestId`.
+Each call returns `{ data, error }`, never both. Server or network errors do not throw: `error` is a `BaseveoError` with `status` (0 without a response), `code` (`invalid_grant`, `permission_denied`, `network_error`…), `message`, `details` and `requestId`.
 
-`requestId` est l'identifiant que le gateway a donné à la requête (`X-Request-Id`) ; il retrouve la requête dans les logs, à joindre à un signalement d'`internal_error`. Il est absent quand aucune réponse n'est arrivée.
+`requestId` is the ID the gateway gave the request (`X-Request-Id`); it finds the request in the logs, to attach to an `internal_error` report. It is absent when no response arrived.
 
-`details` reprend ce que le serveur dit de plus (décision 0016 de baseveo-docs), chaque champ seulement s'il est présent : `reason` (cas précis, comme `unknown_column` ou `token_expired`), `parameter` (partie de la requête en cause), `position`, `expected` (valeurs acceptées), `suggestion`, et pour une erreur de Postgres `sqlState`, `detail`, `hint`, `table`, `column`, `constraint` et `columns`. Le serveur envoie le SQLSTATE sous le nom `code` : le SDK le renomme `sqlState`, puisque `code` y est déjà le nom de l'erreur. Les `reason` de chaque service sont listées dans son README.
+`details` carries whatever more the server says (decision 0016 in baseveo-docs), each field only if present: `reason` (precise case, such as `unknown_column` or `token_expired`), `parameter` (part of the request involved), `position`, `expected` (accepted values), `suggestion`, and for a Postgres error `sqlState`, `detail`, `hint`, `table`, `column`, `constraint` and `columns`. The server sends the SQLSTATE under the name `code`: the SDK renames it `sqlState`, since `code` is already the error's name there. Each service's `reason` values are listed in its README.
 
 ```ts
 const { error } = await client.from('todos').select('titel');
 if (error?.details.reason === 'unknown_column') {
-  console.log(`colonne inconnue, voulais-tu dire ${error.details.suggestion} ?`);
+  console.log(`unknown column, did you mean ${error.details.suggestion}?`);
 }
 ```
 
@@ -40,79 +40,79 @@ if (error) {
 }
 ```
 
-## Authentification
+## Authentication
 
 ```ts
-await baseveo.auth.signUp({ email, password, data: { name: 'Alice' } }); // crée le compte et connecte
+await baseveo.auth.signUp({ email, password, data: { name: 'Alice' } }); // creates the account and signs in
 await baseveo.auth.signInWithPassword({ email, password });
 const { data: user } = await baseveo.auth.getUser();
-await baseveo.auth.updateUser({ data: { theme: 'dark', lang: null } }); // lang est retirée
-await baseveo.auth.updateUser({ email: newEmail }); // confirmé par le lien envoyé à newEmail
-await baseveo.auth.signOut(); // ou { scope: 'global' }, ou { scope: 'others' } qui garde celle-ci
-const { data: settings } = await baseveo.auth.getSettings(); // fournisseurs, emails, confirmation
+await baseveo.auth.updateUser({ data: { theme: 'dark', lang: null } }); // lang is removed
+await baseveo.auth.updateUser({ email: newEmail }); // confirmed by the link sent to newEmail
+await baseveo.auth.signOut(); // or { scope: 'global' }, or { scope: 'others' } which keeps this one
+const { data: settings } = await baseveo.auth.getSettings(); // providers, emails, confirmation
 
 const unsubscribe = baseveo.auth.onAuthStateChange((event, session) => {
-  // SIGNED_IN, SIGNED_OUT, TOKEN_REFRESHED, USER_UPDATED ou MFA_CHALLENGE_VERIFIED
+  // SIGNED_IN, SIGNED_OUT, TOKEN_REFRESHED, USER_UPDATED or MFA_CHALLENGE_VERIFIED
 });
 ```
 
-`data` devient `user_metadata`, que l'utilisateur écrit lui-même ; `app_metadata` ne s'écrit qu'avec la clé `service_role`. Les deux sont limitées à 4 Kio et voyagent dans le jeton d'accès, où les politiques RLS les lisent par `baseveo.user_metadata()` et `baseveo.app_metadata()`. Seul `app_metadata` convient pour décider d'un accès. Un changement n'atteint le jeton qu'au renouvellement : appeler `refreshSession()` après `updateUser({ data })` pour que les politiques le voient. `updateUser` met à jour l'utilisateur de la session et annonce `USER_UPDATED`.
+`data` becomes `user_metadata`, which the user writes themselves; `app_metadata` can only be written with the `service_role` key. Both are limited to 4 KiB and travel in the access token, where RLS policies read them through `baseveo.user_metadata()` and `baseveo.app_metadata()`. Only `app_metadata` is suitable for access decisions. A change only reaches the token on refresh: call `refreshSession()` after `updateUser({ data })` so policies see it. `updateUser` updates the session's user and announces `USER_UPDATED`.
 
-Un changement d'adresse garde l'adresse actuelle jusqu'au lien envoyé à la nouvelle, qui est montrée en attendant dans `user.new_email`. Il demande l'envoi d'emails côté serveur (`email_disabled` sinon) et répond `rate_limited` s'il suit le précédent de moins d'une minute.
+An email change keeps the current address until the link sent to the new one is used; meanwhile the new one is shown in `user.new_email`. It requires email sending on the server side (`email_disabled` otherwise) and answers `rate_limited` if it follows the previous one by less than a minute.
 
-### Second facteur (TOTP)
+### Second factor (TOTP)
 
-Demande `MFA_ENCRYPTION_KEY` côté serveur (`mfa_enabled` dans `getSettings()`, `mfa_disabled` sinon).
+Requires `MFA_ENCRYPTION_KEY` on the server side (`mfa_enabled` in `getSettings()`, `mfa_disabled` otherwise).
 
 ```ts
 const { data: enrolment } = await baseveo.auth.mfa.enroll({
-  friendlyName: 'Téléphone',
-  issuer: 'Mon app',
+  friendlyName: 'Phone',
+  issuer: 'My app',
 });
-// enrolment.totp.qr_code : image SVG à mettre dans un <img> ; secret et uri montrés une seule fois
-await baseveo.auth.mfa.challengeAndVerify({ factorId: enrolment.id, code }); // session passée en aal2
+// enrolment.totp.qr_code: SVG image to put in an <img>; secret and uri shown only once
+await baseveo.auth.mfa.challengeAndVerify({ factorId: enrolment.id, code }); // session raised to aal2
 const { data: level } = await baseveo.auth.mfa.getAuthenticatorAssuranceLevel();
 if (level.currentLevel === 'aal1' && level.nextLevel === 'aal2') {
-  // l'utilisateur a un facteur vérifié : lui demander un code
+  // the user has a verified factor: ask them for a code
 }
-await baseveo.auth.mfa.listFactors(); // { all, totp }, sans appel réseau
+await baseveo.auth.mfa.listFactors(); // { all, totp }, without a network call
 await baseveo.auth.mfa.unenroll({ factorId });
 ```
 
-Un code juste vérifie le facteur, élève la session à `aal2` et remplace la session gardée. Un code faux répond `mfa_verification_failed`, avec la raison dans `error.details.reason` (`invalid_code`, `challenge_expired`, `too_many_attempts`…). Une fois un facteur vérifié, changer de mot de passe ou d'adresse, ajouter ou retirer un facteur demandent une session `aal2` (`insufficient_aal` sinon). Les politiques RLS lisent le niveau par `baseveo.aal()`.
+A correct code verifies the factor, raises the session to `aal2` and replaces the stored session. A wrong code answers `mfa_verification_failed`, with the reason in `error.details.reason` (`invalid_code`, `challenge_expired`, `too_many_attempts`…). Once a factor is verified, changing the password or the address, adding or removing a factor require an `aal2` session (`insufficient_aal` otherwise). RLS policies read the level through `baseveo.aal()`.
 
-### Connexion anonyme
+### Anonymous sign-in
 
-Demande `ANONYMOUS_SIGN_IN_ENABLED=true` côté serveur (`anonymous_sign_in_disabled` sinon).
+Requires `ANONYMOUS_SIGN_IN_ENABLED=true` on the server side (`anonymous_sign_in_disabled` otherwise).
 
 ```ts
 const { data } = await baseveo.auth.signInAnonymously({ data: { cart: 3 } }); // user.is_anonymous, email null
-await baseveo.auth.updateUser({ email }); // le lien envoyé à cette adresse convertit le compte, même id
+await baseveo.auth.updateUser({ email }); // the link sent to this address converts the account, same id
 ```
 
-Un utilisateur anonyme a le rôle `authenticated` : les politiques le distinguent par `baseveo.is_anonymous()`. Il ne peut ni choisir de mot de passe avant d'avoir une adresse, ni ajouter de second facteur (`anonymous_user`).
+An anonymous user has the `authenticated` role: policies tell them apart through `baseveo.is_anonymous()`. They can neither choose a password before having an address, nor add a second factor (`anonymous_user`).
 
 ### Administration
 
-Sur un serveur seulement, avec la clé `service_role` : les autres rôles reçoivent `forbidden`. Ces appels partent avec la clé d'API, même si un utilisateur est connecté sur ce client.
+On a server only, with the `service_role` key: other roles receive `forbidden`. These calls go out with the API key, even if a user is signed in on this client.
 
 ```ts
 const admin = createClient({ url, apiKey: serviceRoleKey }).auth.admin;
-await admin.listUsers({ page: 1, perPage: 50, email: 'example.com' }); // { users, total }, ou { anonymous: true }
+await admin.listUsers({ page: 1, perPage: 50, email: 'example.com' }); // { users, total }, or { anonymous: true }
 await admin.createUser({ email, password });
 await admin.getUserById(id);
 await admin.updateUserById(id, { appMetadata: { plan: 'pro' }, banDuration: '24h' });
-await admin.deleteUser(id, { soft: true }); // garde la ligne, libère l'adresse
-await admin.generateLink({ type: 'recovery', email }); // { action_link, email_otp, … }, sans email
+await admin.deleteUser(id, { soft: true }); // keeps the row, frees the address
+await admin.generateLink({ type: 'recovery', email }); // { action_link, email_otp, … }, without an email
 await admin.inviteUserByEmail(email, { data: { team: 'ops' } });
-await admin.deleteFactor({ userId: id, factorId }); // pour un utilisateur qui a perdu son téléphone
+await admin.deleteFactor({ userId: id, factorId }); // for a user who lost their phone
 ```
 
-`updateUserById` accepte `email` (appliquée et confirmée aussitôt), `password` et `banDuration` (qui ferment toutes les sessions ; `none` lève le bannissement), `emailConfirm`, `userMetadata` et `appMetadata`. Un utilisateur banni reçoit `user_banned` à la connexion. `generateLink` demande `SITE_URL` côté serveur et prend `type` `signup` (avec `password`), `invite`, `magiclink`, `recovery` ou `email_change` (avec `newEmail`).
+`updateUserById` accepts `email` (applied and confirmed immediately), `password` and `banDuration` (which close all sessions; `none` lifts the ban), `emailConfirm`, `userMetadata` and `appMetadata`. A banned user receives `user_banned` on sign-in. `generateLink` requires `SITE_URL` on the server side and takes `type` `signup` (with `password`), `invite`, `magiclink`, `recovery` or `email_change` (with `newEmail`).
 
-Le jeton d'accès dure 15 minutes. Le SDK le renouvelle seul quand il lui reste moins de 30 secondes, avant la requête qui en a besoin, et une seule fois pour des appels simultanés. Un refresh refusé par le serveur déconnecte l'utilisateur ; une panne réseau garde la session.
+The access token lasts 15 minutes. The SDK refreshes it on its own when less than 30 seconds remain, before the request that needs it, and only once for simultaneous calls. A refresh refused by the server signs the user out; a network failure keeps the session.
 
-Les requêtes sur les tables partent avec le jeton de l'utilisateur connecté, sinon avec la clé d'API.
+Table requests go out with the signed-in user's token, otherwise with the API key.
 
 ## Tables
 
@@ -125,157 +125,157 @@ await baseveo
   .limit(20);
 await baseveo
   .from('todos')
-  .insert([{ title: 'lait' }, { title: 'œufs' }])
+  .insert([{ title: 'milk' }, { title: 'eggs' }])
   .select('id,title');
 await baseveo.from('todos').update({ done: true }).eq('id', 4);
 await baseveo.from('todos').delete().eq('id', 4);
 ```
 
-Filtres :
+Filters:
 
-- comparaison : `eq`, `neq`, `gt`, `gte`, `lt`, `lte`, `isDistinct`, `is` (`null`, `true`, `false`, `'unknown'`), `in` ;
-- texte : `like`, `ilike` (`%` ou `*` comme joker), `likeAnyOf`, `likeAllOf`, `ilikeAnyOf`, `ilikeAllOf`, `regexMatch`, `regexIMatch` ;
-- tableaux, plages et `jsonb` : `contains`, `containedBy`, `overlaps` (un tableau devient un tableau Postgres, un objet un document JSON), `rangeGt`, `rangeGte`, `rangeLt`, `rangeLte`, `rangeAdjacent` ;
-- plein texte : `textSearch(colonne, requête, { type: 'plain' | 'phrase' | 'websearch', config: 'french' })` ;
-- `not(colonne, opérateur, valeur)`, et `filter(colonne, opérateur, valeur)` pour écrire un filtre tel que le service le lit (`filter('tags', 'not.cs', '{urgent}')`).
+- comparison: `eq`, `neq`, `gt`, `gte`, `lt`, `lte`, `isDistinct`, `is` (`null`, `true`, `false`, `'unknown'`), `in`;
+- text: `like`, `ilike` (`%` or `*` as wildcard), `likeAnyOf`, `likeAllOf`, `ilikeAnyOf`, `ilikeAllOf`, `regexMatch`, `regexIMatch`;
+- arrays, ranges and `jsonb`: `contains`, `containedBy`, `overlaps` (an array becomes a Postgres array, an object a JSON document), `rangeGt`, `rangeGte`, `rangeLt`, `rangeLte`, `rangeAdjacent`;
+- full text: `textSearch(column, query, { type: 'plain' | 'phrase' | 'websearch', config: 'english' })`;
+- `not(column, operator, value)`, and `filter(column, operator, value)` to write a filter as the service reads it (`filter('tags', 'not.cs', '{urgent}')`).
 
-Plusieurs filtres se combinent par ET ; `or('age.lt.18,age.gt.65')` combine par OU, avec des groupes `and(…)` imbriqués. `update` et `delete` exigent un filtre. Un nom de colonne peut être un chemin JSON (`eq('data->>name', 'chat')`), aussi dans `select` et `order` ; `select('id::text,data->>age::int')` convertit.
+Several filters combine with AND; `or('age.lt.18,age.gt.65')` combines with OR, with nested `and(…)` groups. `update` and `delete` require a filter. A column name can be a JSON path (`eq('data->>name', 'cat')`), also in `select` and `order`; `select('id::text,data->>age::int')` casts.
 
 ```ts
 await baseveo
   .from('articles')
   .select('id,title')
-  .textSearch('body', 'chat noir', { type: 'websearch', config: 'french' });
+  .textSearch('body', 'black cat', { type: 'websearch', config: 'english' });
 await baseveo
   .from('articles')
   .select()
-  .contains('tags', ['chat', 'chien'])
-  .ilikeAnyOf('title', ['*lait*', '*œuf*']);
+  .contains('tags', ['cat', 'dog'])
+  .ilikeAnyOf('title', ['*milk*', '*egg*']);
 ```
 
-Un autre schéma exposé par `baseveo-rest` (`DB_SCHEMAS`) se vise avec `schema` : `baseveo.schema('api').from('todos')`, `baseveo.schema('api').rpc('stats')`.
+Another schema exposed by `baseveo-rest` (`DB_SCHEMAS`) is targeted with `schema`: `baseveo.schema('api').from('todos')`, `baseveo.schema('api').rpc('stats')`.
 
 ```ts
-// Relations, depuis les clés étrangères : objet pour l'auteur, tableau pour les commentaires.
+// Relations, from foreign keys: an object for the author, an array for the comments.
 const { data, count } = await baseveo
   .from('posts')
   .select('title,author:users(email),comments(body)', { count: 'exact' })
   .eq('comments.approved', true)
   .order('id', { ascending: false, referencedTable: 'comments' })
   .limit(3, { referencedTable: 'comments' })
-  .range(0, 19); // lignes 0 à 19 ; count : total des lignes qui passent les filtres
+  .range(0, 19); // rows 0 to 19; count: total rows that pass the filters
 
-const { data: todo } = await baseveo.from('todos').select().eq('id', 4).single(); // objet, erreur sinon
-const { data: maybe } = await baseveo.from('todos').select().eq('id', 4).maybeSingle(); // objet ou null
+const { data: todo } = await baseveo.from('todos').select().eq('id', 4).single(); // object, error otherwise
+const { data: maybe } = await baseveo.from('todos').select().eq('id', 4).maybeSingle(); // object or null
 
 await baseveo
   .from('members')
   .upsert({ email: 'a@example.com', name: 'Ada' }, { onConflict: 'email' });
-await baseveo.from('messages').insert({ body: 'bonjour' }, { returning: 'minimal' }); // sans relire
+await baseveo.from('messages').insert({ body: 'hello' }, { returning: 'minimal' }); // without reading back
 ```
 
-`upsert` met à jour les lignes dont la clé existe (ou les laisse avec `ignoreDuplicates: true`). `returning: 'minimal'` sur une écriture ne renvoie aucune ligne (`data` vaut `[]`) : le rôle n'a pas besoin de pouvoir lire la table. `single()` et `.maybeSingle()` sur une écriture l'annulent si elle ne touche pas exactement une ligne. Une écriture renvoie aussi les relations demandées dans `select`. `replace(ligne).eq('id', 4)` remplace une ligne entière, ou la crée : toutes les colonnes, filtrées par la clé primaire.
+`upsert` updates the rows whose key exists (or leaves them with `ignoreDuplicates: true`). `returning: 'minimal'` on a write returns no rows (`data` is `[]`): the role does not need to be able to read the table. `single()` and `.maybeSingle()` on a write roll it back if it does not touch exactly one row. A write also returns the relations requested in `select`. `replace(row).eq('id', 4)` replaces a whole row, or creates it: every column, filtered by the primary key.
 
-Sans schéma, une ligne est un `Record<string, unknown>`. Avec un schéma zod, chaque ligne est vérifiée et typée ; une ligne qui ne correspond pas donne une erreur `invalid_response` :
+Without a schema, a row is a `Record<string, unknown>`. With a zod schema, each row is checked and typed; a row that does not match gives an `invalid_response` error:
 
 ```ts
 const todo = z.object({ id: z.number(), title: z.string() });
 const { data } = await baseveo.from('todos', todo).select('id,title'); // data: { id: number; title: string }[] | null
 ```
 
-## Fonctions
+## Functions
 
 ```ts
-const { data } = await baseveo.rpc('add_todo', { title: 'lait' }); // data: unknown
-const { data: total } = await baseveo.rpc('count_todos', {}, z.number()); // vérifié et typé
-const { data: todo } = await baseveo.rpc(addTodoFunction, { title: 'lait' }); // définition générée
+const { data } = await baseveo.rpc('add_todo', { title: 'milk' }); // data: unknown
+const { data: total } = await baseveo.rpc('count_todos', {}, z.number()); // checked and typed
+const { data: todo } = await baseveo.rpc(addTodoFunction, { title: 'milk' }); // generated definition
 ```
 
-`rpc` appelle une fonction Postgres par `POST /rest/v1/rpc/{nom}` avec ses arguments nommés. Une fonction qui renvoie un ensemble répond un tableau, une fonction `void` répond `null`. Une définition écrite par `baseveo gen types` type les arguments et le résultat, et vérifie le résultat. Les droits sont ceux de l'utilisateur connecté : voir `baseveo-rest/README.md` pour accorder `EXECUTE`.
+`rpc` calls a Postgres function through `POST /rest/v1/rpc/{name}` with its named arguments. A function that returns a set answers an array, a `void` function answers `null`. A definition written by `baseveo gen types` types the arguments and the result, and checks the result. Permissions are those of the signed-in user: see `baseveo-rest/README.md` to grant `EXECUTE`.
 
-`{ get: true }` appelle en `GET`, arguments dans l'URL, dans une transaction en lecture seule : une fonction qui écrit échoue alors avec `method_not_allowed`. Un tableau en argument est envoyé en paramètre répété, ce qu'attend un argument `VARIADIC`.
+`{ get: true }` calls with `GET`, arguments in the URL, in a read-only transaction: a function that writes then fails with `method_not_allowed`. An array argument is sent as a repeated parameter, which is what a `VARIADIC` argument expects.
 
-L'appel part quand on l'attend : avant, une fonction qui renvoie des lignes accepte `select`, les filtres, `order`, la pagination, `single()` et `maybeSingle()`, et `{ count }` compte ses lignes :
+The call goes out when awaited: before that, a function that returns rows accepts `select`, filters, `order`, pagination, `single()` and `maybeSingle()`, and `{ count }` counts its rows:
 
 ```ts
 const { data, count } = await baseveo
-  .rpc('search_todos', { term: 'lait' }, z.array(todo), { get: true, count: 'exact' })
+  .rpc('search_todos', { term: 'milk' }, z.array(todo), { get: true, count: 'exact' })
   .select('id,title')
   .eq('done', false)
   .order('id', { ascending: false })
   .range(0, 9);
 ```
 
-## Fichiers
+## Files
 
 ```ts
 const photos = baseveo.storage.from('photos');
 
-await photos.upload('alice/chat.jpg', file); // Blob, File, ArrayBuffer, Uint8Array ou texte
-await photos.upload('alice/chat.jpg', file, {
-  upsert: true, // remplace le fichier existant
-  cacheControl: 'max-age=86400', // servi tel quel par l'URL publique
-  metadata: { auteur: 'Alice' }, // objet JSON, 4 Kio au plus
+await photos.upload('alice/cat.jpg', file); // Blob, File, ArrayBuffer, Uint8Array or text
+await photos.upload('alice/cat.jpg', file, {
+  upsert: true, // replaces the existing file
+  cacheControl: 'max-age=86400', // served as is by the public URL
+  metadata: { author: 'Alice' }, // JSON object, 4 KiB at most
 });
-const { data: blob } = await photos.download('alice/chat.jpg');
-const { data: info } = await photos.info('alice/chat.jpg'); // taille, type, métadonnées
+const { data: blob } = await photos.download('alice/cat.jpg');
+const { data: info } = await photos.info('alice/cat.jpg'); // size, type, metadata
 const { data: files } = await photos.list({ prefix: 'alice/', limit: 50 });
-await photos.move('alice/chat.jpg', 'alice/minou.jpg'); // { destinationBucket } pour changer de bucket
-await photos.copy('alice/minou.jpg', 'alice/copie.jpg'); // la copie a son propre contenu
-await photos.remove('alice/minou.jpg');
-await photos.remove(['alice/copie.jpg', 'alice/autre.jpg']); // jusqu'à 1000
+await photos.move('alice/cat.jpg', 'alice/kitty.jpg'); // { destinationBucket } to change buckets
+await photos.copy('alice/kitty.jpg', 'alice/copy.jpg'); // the copy has its own content
+await photos.remove('alice/kitty.jpg');
+await photos.remove(['alice/copy.jpg', 'alice/other.jpg']); // up to 1000
 
-const { data: url } = baseveo.storage.from('logos').getPublicUrl('logo.svg'); // bucket public, sans clé
+const { data: url } = baseveo.storage.from('logos').getPublicUrl('logo.svg'); // public bucket, no key
 ```
 
-Le type envoyé est celui du `Blob`, `text/plain` pour du texte, sinon binaire ; `contentType` le remplace. Un chemin avec un segment vide, `.` ou `..` est refusé avant tout envoi (`invalid_input`). `download` sur `getPublicUrl` et `createSignedUrl` fait enregistrer le fichier par le navigateur, sous le nom donné s'il en est un.
+The type sent is the `Blob`'s, `text/plain` for text, binary otherwise; `contentType` overrides it. A path with an empty, `.` or `..` segment is refused before anything is sent (`invalid_input`). `download` on `getPublicUrl` and `createSignedUrl` makes the browser save the file, under the given name if there is one.
 
-### URL signées
+### Signed URLs
 
 ```ts
-// Lien de lecture valable 1 heure (7 jours au plus), pour un <img> ou un tiers, sans clé.
-const { data } = await photos.createSignedUrl('alice/chat.jpg', 3600);
+// Download link valid for 1 hour (7 days at most), for an <img> or a third party, without a key.
+const { data } = await photos.createSignedUrl('alice/cat.jpg', 3600);
 const { data: links } = await photos.createSignedUrls(['a.jpg', 'b.jpg'], 3600);
 
-// Côté serveur : un lien d'envoi, valable 2 heures et une seule fois.
+// Server side: an upload link, valid for 2 hours and only once.
 const { data: upload } = await photos.createSignedUploadUrl('alice/avatar.png');
-// Côté client, avec le jeton reçu :
+// Client side, with the token received:
 await photos.uploadToSignedUrl('alice/avatar.png', upload.token, file);
 ```
 
-Créer un lien de lecture demande de pouvoir lire le fichier. Le lien vise ce contenu précis : il répond 404 dès que le fichier est remplacé ou supprimé. Un envoi signé s'exécute avec l'identité de celui qui a créé le lien : les politiques décident à l'arrivée du fichier. Un jeton faux, expiré ou déjà utilisé donne `invalid_signature`.
+Creating a download link requires being able to read the file. The link targets this exact content: it answers 404 as soon as the file is replaced or deleted. A signed upload runs with the identity of whoever created the link: policies decide when the file arrives. A wrong, expired or already used token gives `invalid_signature`.
 
 ### Buckets
 
-Les buckets se gèrent avec la clé `service_role`, côté serveur :
+Buckets are managed with the `service_role` key, server side:
 
 ```ts
 await baseveo.storage.createBucket('photos', {
   public: false,
-  fileSizeLimit: 5_000_000, // octets
+  fileSizeLimit: 5_000_000, // bytes
   allowedMimeTypes: ['image/*'],
 });
-await baseveo.storage.updateBucket('photos', { fileSizeLimit: null }); // null retire la limite
+await baseveo.storage.updateBucket('photos', { fileSizeLimit: null }); // null removes the limit
 const { data: bucket } = await baseveo.storage.getBucket('photos');
 await baseveo.storage.emptyBucket('photos'); // { deleted }
-await baseveo.storage.deleteBucket('photos'); // vide seulement
+await baseveo.storage.deleteBucket('photos'); // empty only
 ```
 
-Un fichier trop grand pour son bucket donne `file_too_large`, un type refusé `invalid_input` avec `details.reason` `content_type_not_allowed`. Qui lit et écrit quels fichiers se décide par des politiques sur `storage.objects` (voir `baseveo-storage/README.md`).
+A file too large for its bucket gives `file_too_large`, a refused type `invalid_input` with `details.reason` `content_type_not_allowed`. Who reads and writes which files is decided by policies on `storage.objects` (see `baseveo-storage/README.md`).
 
-## Types générés
+## Generated types
 
-`baseveo gen types -o src/database.ts` (voir `baseveo-cli`) écrit un schéma zod par table et vue, et une définition par fonction : `baseveo.from('todos', todosRow)` vérifie et type les lignes, `baseveo.rpc(addTodoFunction, { title })` les arguments et le résultat.
+`baseveo gen types -o src/database.ts` (see `baseveo-cli`) writes a zod schema per table and view, and a definition per function: `baseveo.from('todos', todosRow)` checks and types the rows, `baseveo.rpc(addTodoFunction, { title })` the arguments and the result.
 
-## Temps réel
+## Realtime
 
 ```ts
 const subscription = baseveo.realtime.subscribe(
-  { table: 'notes', event: 'INSERT', filter: 'owner=eq.42' }, // event : '*' par défaut
+  { table: 'notes', event: 'INSERT', filter: 'owner=eq.42' }, // event: '*' by default
   {
     onChange: (change) => console.log(change.event, change.record, change.old_record),
     onStatus: (status) => {
-      if (status.status === 'missed') reload(); // changements perdus pendant une coupure
+      if (status.status === 'missed') reload(); // changes lost during a disconnection
       if (status.status === 'error') console.error(status.error.code);
     },
   },
@@ -283,51 +283,51 @@ const subscription = baseveo.realtime.subscribe(
 subscription.unsubscribe();
 ```
 
-Une seule connexion WebSocket, ouverte au premier abonnement et fermée après le dernier. Elle envoie le jeton de l'utilisateur connecté et suit connexion, renouvellement et déconnexion ; si le jeton ne peut pas être renouvelé, les abonnements échouent au lieu de continuer en anonyme. Après une coupure, le client se reconnecte, se réabonne et signale `missed`. Un schéma zod en troisième argument vérifie et type `record`.
+A single WebSocket connection, opened on the first subscription and closed after the last one. It sends the signed-in user's token and follows sign-in, refresh and sign-out; if the token cannot be refreshed, subscriptions fail instead of continuing anonymously. After a disconnection, the client reconnects, resubscribes and reports `missed`. A zod schema as the third argument checks and types `record`.
 
-La table doit être dans la publication `baseveo_realtime` (voir `baseveo-realtime/README.md`).
+The table must be in the `baseveo_realtime` publication (see `baseveo-realtime/README.md`).
 
-### Canaux : broadcast et présence
+### Channels: broadcast and presence
 
 ```ts
 const room = baseveo.realtime
-  .channel('room:42', { private: true, presenceKey: user.id }) // tout est facultatif
+  .channel('room:42', { private: true, presenceKey: user.id }) // everything is optional
   .on('broadcast', { event: 'typing' }, ({ payload }) => showTyping(payload))
   .on('presence', { event: 'sync' }, () => render(room.presenceState()))
-  .on('presence', { event: 'join' }, ({ key, entries }) => console.log(key, 'arrive', entries))
+  .on('presence', { event: 'join' }, ({ key, entries }) => console.log(key, 'joined', entries))
   .subscribe((status) => {
     if (status.status === 'joined') void room.track({ status: 'online' });
-    if (status.status === 'closed') console.error(status.error.details.reason); // refusé ou révoqué
+    if (status.status === 'closed') console.error(status.error.details.reason); // refused or revoked
   });
 
 await room.send({ event: 'typing', payload: { user: user.id } });
 room.unsubscribe();
 ```
 
-`event: '*'` reçoit tous les broadcasts. Options : `private` (les politiques RLS de `realtime.messages` décident, voir `baseveo-realtime/README.md`), `self` (recevoir ses propres broadcasts), `ack` (`send` attend que le serveur ait distribué le message, et rend son refus), `presenceKey` (regroupe les connexions d'un même utilisateur). `track` et `untrack` attendent toujours la confirmation du serveur ; un `track` fait avant l'entrée est partagé à l'entrée, et de nouveau après chaque reconnexion. `presenceState()` donne, par clé, les entrées `{ presence_ref, payload }`. Un canal refusé ou fermé par le serveur (droits retirés après un changement d'identité) reçoit `closed` et n'est pas rejoint de nouveau ; les autres erreurs arrivent en `error` et laissent le canal ouvert. Abonnements et canaux partagent la même connexion.
+`event: '*'` receives every broadcast. Options: `private` (the RLS policies of `realtime.messages` decide, see `baseveo-realtime/README.md`), `self` (receive one's own broadcasts), `ack` (`send` waits until the server has distributed the message, and returns its refusal), `presenceKey` (groups the connections of the same user). `track` and `untrack` always wait for the server's confirmation; a `track` made before joining is shared on join, and again after each reconnection. `presenceState()` gives, per key, the `{ presence_ref, payload }` entries. A channel refused or closed by the server (rights removed after an identity change) receives `closed` and is not rejoined; other errors arrive as `error` and leave the channel open. Subscriptions and channels share the same connection.
 
-## Vérifier
+## Checking
 
 ```bash
 pnpm install && pnpm check
 ```
 
-Lance Prettier, ESLint, le type-check, les tests unitaires (Vitest, sans réseau) puis la compilation.
+Runs Prettier, ESLint, the type check, the unit tests (Vitest, without network) then the build.
 
-Tests d'intégration contre la pile de `baseveo-infra` lancée en local. Ils demandent la table `todos` de `baseveo-rest/README.md` (droits `SELECT`, `INSERT`, `UPDATE`, `DELETE` pour `authenticated`), créent deux comptes à chaque passage, un bucket qu'ils suppriment à la fin, et rejoignent des canaux aux noms tirés au hasard. Les tests du second facteur et de la connexion anonyme sont sautés si la pile n'a pas `MFA_ENCRYPTION_KEY` et `ANONYMOUS_SIGN_IN_ENABLED=true` :
+Integration tests against the `baseveo-infra` stack running locally. They require the `todos` table from `baseveo-rest/README.md` (`SELECT`, `INSERT`, `UPDATE`, `DELETE` privileges for `authenticated`), create two accounts on each run, a bucket they delete at the end, and join channels with random names. The second factor and anonymous sign-in tests are skipped if the stack does not have `MFA_ENCRYPTION_KEY` and `ANONYMOUS_SIGN_IN_ENABLED=true`:
 
 ```bash
 set -a; . ../baseveo-infra/compose/.env; set +a
 BASEVEO_URL=http://localhost:8000 BASEVEO_ANON_KEY="$ANON_KEY" BASEVEO_SERVICE_ROLE_KEY="$SERVICE_ROLE_KEY" pnpm test:integration
 ```
 
-## Pas encore fait
+## Not done yet
 
-- Envoi en plusieurs parties et suivi de progression pour les gros fichiers.
-- Liens et codes par email (`verify`, `resend`, `recover`, `otp`) et connexion OAuth : le service les sert, le SDK ne les appelle pas encore. Une inscription qui attend la confirmation de l'adresse échoue donc dans `signUp`, faute de session.
-- Synchronisation de la session entre onglets : deux onglets qui renouvellent en même temps réutilisent le même refresh token, et le serveur révoque alors la session.
-- Une valeur de liste `in` ne peut pas contenir de guillemet double, et `like` ne peut pas chercher un `*` littéral : la syntaxe du service n'a pas d'échappement.
+- Multipart uploads and progress tracking for large files.
+- Email links and codes (`verify`, `resend`, `recover`, `otp`) and OAuth sign-in: the service serves them, the SDK does not call them yet. A sign-up that waits for address confirmation therefore fails in `signUp`, for lack of a session.
+- Session sync between tabs: two tabs that refresh at the same time reuse the same refresh token, and the server then revokes the session.
+- An `in` list value cannot contain a double quote, and `like` cannot search for a literal `*`: the service's syntax has no escaping.
 
-## Licence
+## License
 
-Apache-2.0, voir `LICENSE`. Contributions signées avec `git commit -s` (DCO), voir `baseveo-docs/CONTRIBUTING.md`.
+Apache-2.0, see `LICENSE`. Contributions are signed off with `git commit -s` (DCO), see `baseveo-docs/CONTRIBUTING.md`.
