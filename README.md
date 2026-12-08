@@ -86,6 +86,26 @@ await baseveo.auth.verifyOtp({ type: 'magiclink', email, code: '123456' });
 
 Each email carries a link and a 6-digit code, usable once between them. `type` is `signup`, `recovery`, `magiclink`, `email_change` or `invite`. `verifyOtp` signs the user in and announces `SIGNED_IN`; after `recovery`, the application asks for the new password and sends it with `updateUser({ password })`. When the server requires address confirmation, `signUp` returns `data: null` and the session only comes from `verifyOtp` with type `signup`, whether or not the address already had an account. `signInWithOtp`, `resetPasswordForEmail` and `resend` answer the same whether or not the address has an account, and `email_disabled` when the server has no SMTP. A refused link or code gives `invalid_link`, with `details.reason` `link_used`, `link_expired`, `unknown_link` or `invalid_code`.
 
+### OAuth
+
+```ts
+// Sends the browser to GitHub; it comes back to redirectTo with ?code=…
+await baseveo.auth.signInWithOAuth({
+  provider: 'github',
+  redirectTo: 'https://app.example/callback',
+});
+
+// On the redirectTo page:
+const params = new URLSearchParams(location.search);
+const code = params.get('code');
+if (code !== null) {
+  await baseveo.auth.exchangeCodeForSession(code);
+  history.replaceState(null, '', location.pathname); // the code must not stay in the URL
+}
+```
+
+The SDK uses PKCE: `signInWithOAuth` keeps a secret verifier in `storage` under `<storageKey>-code-verifier`, and `exchangeCodeForSession` sends it with the code, then forgets it. The page that comes back must therefore use the same `storage` and `storageKey`; without a `storage`, only the same client can finish the sign-in, for example after a popup opened with `skipBrowserRedirect: true`, which returns the address without leaving the page. The code works once and for 5 minutes. `redirectTo` must have the origin of the server's `SITE_URL` or of one of its `ADDITIONAL_REDIRECT_URLS`; it defaults to `SITE_URL`. `getSettings()` lists the configured providers. A sign-in refused at the provider comes back with `?error=access_denied`, an unverified address at the provider with `?error=email_not_verified`. Web Crypto is required, which browsers only give to https and localhost pages (`crypto_unavailable` otherwise).
+
 An email change keeps the current address until the link sent to the new one is used; meanwhile the new one is shown in `user.new_email`. It requires email sending on the server side (`email_disabled` otherwise) and answers `rate_limited` if it follows the previous one by less than a minute.
 
 ### Second factor (TOTP)
@@ -352,7 +372,6 @@ BASEVEO_URL=http://localhost:8000 BASEVEO_ANON_KEY="$ANON_KEY" BASEVEO_SERVICE_R
 ## Not done yet
 
 - Multipart uploads and progress tracking for large files.
-- OAuth sign-in: the service serves it, the SDK does not call it yet.
 - Live session sync between tabs: a tab learns of a sign-in, refresh or sign-out in another tab only at its own next refresh, not when it happens.
 - An `in` list value cannot contain a double quote, and `like` cannot search for a literal `*`: the service's syntax has no escaping.
 

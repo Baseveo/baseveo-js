@@ -7,6 +7,7 @@ import { z } from 'zod';
 
 import { AuthAdminClient } from './auth-admin.js';
 import { AuthMFAClient } from './auth-mfa.js';
+import { createCodeChallenge } from './auth-pkce.js';
 import { userSchema, type Metadata, type User } from './auth-user.js';
 import { BaseveoError, failure, parseWith, success, type Result, type Transport } from './http.js';
 
@@ -86,6 +87,25 @@ export interface SignInWithOtpCredentials {
   data?: Metadata;
 }
 
+/** Where to sign in with OAuth, and where to come back. */
+export interface SignInWithOAuthOptions {
+  /** A provider the server is configured for, such as `google` or `github`; see `getSettings`. */
+  provider: string;
+  /**
+   * The page the browser comes back to with `?code=…`, whose origin the server must allow
+   * (`SITE_URL` or `ADDITIONAL_REDIRECT_URLS`). The server's `SITE_URL` by default.
+   */
+  redirectTo?: string;
+  /** Returns the address without sending the browser there, for a popup or a native app. */
+  skipBrowserRedirect?: boolean;
+}
+
+/** The provider's sign-in, through the server, that the browser is sent to. */
+export interface OAuthRedirect {
+  provider: string;
+  url: string;
+}
+
 /**
  * Which sessions sign-out ends: this one (`local`), every one of the user (`global`) or every
  * one but this (`others`).
@@ -115,11 +135,15 @@ const refreshMarginMilliseconds = 30_000;
 /** Manages the user's session and keeps its access token valid. */
 export class AuthClient {
   readonly #transport: Transport;
+  readonly #url: string;
   readonly #storage: SessionStorage | undefined;
   readonly #storageKey: string;
   readonly #listeners = new Set<AuthListener>();
   #session: Session | null = null;
   #loading: Promise<void> | undefined;
+  // The PKCE verifier of an OAuth sign-in when there is no storage to keep it across the
+  // redirect: then only a sign-in finished without leaving the page, such as in a popup, works.
+  #codeVerifier: string | undefined;
   // Shared by concurrent callers in this client; #acrossTabs does the same between the clients
   // of a browser. The server revokes the whole session when a refresh token is used twice, so
   // two parallel refreshes would sign the user out.
@@ -129,8 +153,14 @@ export class AuthClient {
   /** Second factors of the signed-in user. */
   readonly mfa: AuthMFAClient<Session>;
 
-  constructor(transport: Transport, storage: SessionStorage | undefined, storageKey: string) {
+  constructor(
+    transport: Transport,
+    url: string,
+    storage: SessionStorage | undefined,
+    storageKey: string,
+  ) {
     this.#transport = transport;
+    this.#url = url;
     this.#storage = storage;
     this.#storageKey = storageKey;
     this.admin = new AuthAdminClient(transport);
@@ -238,6 +268,76 @@ export class AuthClient {
     return this.#startSession('/auth/v1/token', 'password', {
       email: credentials.email,
       password: credentials.password,
+    });
+  }
+
+  /**
+   * Starts a sign-in with an OAuth provider: keeps a PKCE verifier, then sends the browser to
+   * the provider through the server. The browser comes back to `redirectTo` with `?code=…`,
+   * which `exchangeCodeForSession` turns into a session, or with `?error=…`. The verifier is
+   * kept in the client's storage, so the page that opens on return finds it; without a storage,
+   * only this client can finish the sign-in.
+   */
+  async signInWithOAuth(options: SignInWithOAuthOptions): Promise<Result<OAuthRedirect>> {
+    const pkce = await createCodeChallenge();
+    if (pkce === undefined) {
+      return failure(
+        new BaseveoError(
+          0,
+          'crypto_unavailable',
+          'OAuth sign-in needs Web Crypto, which browsers only give to https or localhost pages',
+        ),
+      );
+    }
+    if (this.#storage === undefined) {
+      this.#codeVerifier = pkce.verifier;
+    } else {
+      await this.#storage.setItem(this.#codeVerifierKey(), pkce.verifier);
+    }
+    const query = new URLSearchParams({ provider: options.provider });
+    if (options.redirectTo !== undefined) {
+      query.set('redirect_to', options.redirectTo);
+    }
+    query.set('code_challenge', pkce.challenge);
+    query.set('code_challenge_method', 'S256');
+    const url = `${this.#url}/auth/v1/authorize?${query.toString()}`;
+
+    // The DOM types claim location always exists, which is not true outside browsers.
+    const runtime: { location?: { assign(url: string): void } } = globalThis;
+    if (options.skipBrowserRedirect !== true && runtime.location !== undefined) {
+      runtime.location.assign(url);
+    }
+    return success({ provider: options.provider, url });
+  }
+
+  /**
+   * Finishes an OAuth sign-in: exchanges the `code` the browser came back with, and the
+   * verifier `signInWithOAuth` kept, for a session. The code works once and for 5 minutes. The
+   * page should remove it from its URL afterwards.
+   */
+  async exchangeCodeForSession(authCode: string): Promise<Result<Session>> {
+    const verifier =
+      this.#storage === undefined
+        ? this.#codeVerifier
+        : await this.#storage.getItem(this.#codeVerifierKey());
+    if (verifier === undefined || verifier === null) {
+      return failure(
+        new BaseveoError(
+          400,
+          'missing_code_verifier',
+          'no OAuth sign-in was started with this storage, or it was already finished',
+        ),
+      );
+    }
+    // Forgotten before the exchange: the server burns the code even when the exchange fails.
+    if (this.#storage === undefined) {
+      this.#codeVerifier = undefined;
+    } else {
+      await this.#storage.removeItem(this.#codeVerifierKey());
+    }
+    return this.#startSession('/auth/v1/token', 'pkce', {
+      auth_code: authCode,
+      code_verifier: verifier,
     });
   }
 
@@ -397,6 +497,10 @@ export class AuthClient {
       await this.#replaceSession(session.data, 'SIGNED_IN');
     }
     return session;
+  }
+
+  #codeVerifierKey(): string {
+    return `${this.#storageKey}-code-verifier`;
   }
 
   /** Asks the server to send an email; it answers without a body. */
