@@ -1,10 +1,17 @@
 # baseveo-js
 
-Baseveo's TypeScript client SDK, published on npm as `@baseveo/baseveo-js`. It talks to a project's gateway: authentication (`/auth/v1`), tables (`/rest/v1`), files (`/storage/v1`) and realtime (`/realtime/v1`).
+Baseveo's TypeScript client SDK, `@baseveo/baseveo-js`. It talks to a project's gateway: authentication (`/auth/v1`), tables (`/rest/v1`), files (`/storage/v1`) and realtime (`/realtime/v1`).
 
-Part of Baseveo, an open source backend-as-a-service platform. Design choices: `baseveo-docs/decisions/0005-js-sdk.md`.
+Part of [Baseveo](https://github.com/Baseveo), an open source backend-as-a-service platform.
 
 ## Getting started
+
+The SDK is not published on npm yet. Build it from this repository, then add it to your app as a local dependency:
+
+```bash
+pnpm install && pnpm build
+cd ../my-app && pnpm add ../baseveo-js
+```
 
 ```ts
 import { createClient } from '@baseveo/baseveo-js';
@@ -24,7 +31,7 @@ Each call returns `{ data, error }`, never both. Server or network errors do not
 
 `requestId` is the ID the gateway gave the request (`X-Request-Id`); it finds the request in the logs, to attach to an `internal_error` report. It is absent when no response arrived.
 
-`details` carries whatever more the server says (decision 0016 in baseveo-docs), each field only if present: `reason` (precise case, such as `unknown_column` or `token_expired`), `parameter` (part of the request involved), `position`, `expected` (accepted values), `suggestion`, and for a Postgres error `sqlState`, `detail`, `hint`, `table`, `column`, `constraint` and `columns`. The server sends the SQLSTATE under the name `code`: the SDK renames it `sqlState`, since `code` is already the error's name there. Each service's `reason` values are listed in its README.
+`details` carries whatever more the server says, each field only if present: `reason` (precise case, such as `unknown_column` or `token_expired`), `parameter` (part of the request involved), `position`, `expected` (accepted values), `suggestion`, and for a Postgres error `sqlState`, `detail`, `hint`, `table`, `column`, `constraint` and `columns`. The server sends the SQLSTATE under the name `code`: the SDK renames it `sqlState`, since `code` is already the error's name there. Each service's `reason` values are listed in its README.
 
 ```ts
 const { error } = await client.from('todos').select('titel');
@@ -330,4 +337,4 @@ BASEVEO_URL=http://localhost:8000 BASEVEO_ANON_KEY="$ANON_KEY" BASEVEO_SERVICE_R
 
 ## License
 
-Apache-2.0, see `LICENSE`. Contributions are signed off with `git commit -s` (DCO), see `baseveo-docs/CONTRIBUTING.md`.
+Apache-2.0, see `LICENSE`. Contributions are signed off with `git commit -s` (DCO), see [CONTRIBUTING.md](https://github.com/Baseveo/.github/blob/main/CONTRIBUTING.md).

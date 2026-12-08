@@ -8,6 +8,7 @@ Baseveo's TypeScript client SDK. It only talks to the gateway (`baseveo-gateway`
 - `pnpm check`: everything, to run before handing in a change
 - `pnpm test:integration`: against a running stack (`baseveo-infra`), variables in `README.md`
 - CI (`.github/workflows/check.yml`, on every push to `main` and every pull request): `pnpm check`; `pnpm test:integration` does not run there, for lack of a running stack
+- DCO (`.github/workflows/dco.yml`, on every pull request): fails if a commit is not signed off by its own author; rules in `CONTRIBUTING.md` of `Baseveo/.github`
 
 ## Structure
 
