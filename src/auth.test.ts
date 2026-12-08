@@ -93,6 +93,123 @@ describe('signing in', () => {
   });
 });
 
+describe('email links and codes', () => {
+  it('waits for the address to be confirmed when the server sends no session on sign-up', async () => {
+    const storage = memoryStorage();
+    const { client, events } = clientWith(
+      [{ status: 202, body: { confirmation_sent: true } }],
+      storage,
+    );
+
+    const { data, error } = await client.auth.signUp(credentials);
+
+    expect(error).toBeNull();
+    expect(data).toBeNull();
+    expect(storage.items.has('session')).toBe(false);
+    expect(events).toEqual([]);
+  });
+
+  it('signs in with the token of a link opened from an email', async () => {
+    const storage = memoryStorage();
+    const { client, server, events } = clientWith([{ status: 200, body: freshSession }], storage);
+
+    const { data } = await client.auth.verifyOtp({ type: 'signup', token: 'link-token' });
+
+    expect(data?.access_token).toBe('alice-token');
+    expect(server.sent[0]?.url.pathname).toBe('/auth/v1/verify');
+    expect(server.sent[0]?.body).toEqual({ type: 'signup', token: 'link-token' });
+    expect(storage.items.has('session')).toBe(true);
+    expect(events).toEqual(['SIGNED_IN']);
+  });
+
+  it('signs in with the 6-digit code of an email and its address', async () => {
+    const { client, server } = clientWith([{ status: 200, body: freshSession }]);
+
+    await client.auth.verifyOtp({ type: 'magiclink', email: 'alice@example.com', code: '123456' });
+
+    expect(server.sent[0]?.body).toEqual({
+      type: 'magiclink',
+      email: 'alice@example.com',
+      code: '123456',
+    });
+  });
+
+  it('returns the refusal of a used link and stays signed out', async () => {
+    const { client, events } = clientWith([
+      {
+        status: 400,
+        body: { error: 'invalid_link', reason: 'link_used', message: 'link already used' },
+      },
+    ]);
+
+    const { error } = await client.auth.verifyOtp({ type: 'recovery', token: 'used-token' });
+
+    expect(error?.details.reason).toBe('link_used');
+    expect((await client.auth.getSession()).data).toBeNull();
+    expect(events).toEqual([]);
+  });
+
+  it('asks for the confirmation email again', async () => {
+    const { client, server } = clientWith([{ status: 202 }]);
+
+    const { data, error } = await client.auth.resend({ email: 'alice@example.com' });
+
+    expect(error).toBeNull();
+    expect(data).toBeNull();
+    expect(server.sent[0]?.url.pathname).toBe('/auth/v1/resend');
+    expect(server.sent[0]?.body).toEqual({ email: 'alice@example.com' });
+  });
+
+  it('asks for a password reset email', async () => {
+    const { client, server } = clientWith([{ status: 202 }]);
+
+    const { error } = await client.auth.resetPasswordForEmail('alice@example.com');
+
+    expect(error).toBeNull();
+    expect(server.sent[0]?.url.pathname).toBe('/auth/v1/recover');
+    expect(server.sent[0]?.body).toEqual({ email: 'alice@example.com' });
+  });
+
+  it('asks for a sign-in email, creating the account by default', async () => {
+    const { client, server } = clientWith([{ status: 202 }]);
+
+    const { error } = await client.auth.signInWithOtp({ email: 'alice@example.com' });
+
+    expect(error).toBeNull();
+    expect(server.sent[0]?.url.pathname).toBe('/auth/v1/otp');
+    expect(server.sent[0]?.body).toEqual({ email: 'alice@example.com' });
+  });
+
+  it('asks for a sign-in email only for an existing account', async () => {
+    const { client, server } = clientWith([{ status: 202 }]);
+
+    await client.auth.signInWithOtp({ email: 'alice@example.com', createUser: false });
+
+    expect(server.sent[0]?.body).toEqual({ email: 'alice@example.com', create_user: false });
+  });
+
+  it('sends the metadata of an account created by a sign-in email', async () => {
+    const { client, server } = clientWith([{ status: 202 }]);
+
+    await client.auth.signInWithOtp({ email: 'alice@example.com', data: { name: 'Alice' } });
+
+    expect(server.sent[0]?.body).toEqual({ email: 'alice@example.com', data: { name: 'Alice' } });
+  });
+
+  it('returns the refusal of a server that sends no email', async () => {
+    const { client } = clientWith([
+      {
+        status: 503,
+        body: { error: 'email_disabled', message: 'email sending is not configured' },
+      },
+    ]);
+
+    const { error } = await client.auth.resetPasswordForEmail('alice@example.com');
+
+    expect(error?.code).toBe('email_disabled');
+  });
+});
+
 describe('keeping the access token valid', () => {
   it('reuses a token that is far from expiring', async () => {
     const { client, server } = clientWith([{ status: 200, body: freshSession }]);
