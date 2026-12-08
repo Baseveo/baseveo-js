@@ -33,11 +33,13 @@ export interface ListUsersOptions {
   perPage?: number;
   /** Keep the accounts whose address contains it, ignoring case. */
   email?: string;
+  /** `true` keeps only anonymous accounts, `false` only the others. */
+  anonymous?: boolean;
 }
 
 /** The fields to change; the ones left out stay as they are. */
 export interface AdminUserUpdate {
-  /** Applied at once and counted as confirmed. */
+  /** Applied at once and counted as confirmed; converts an anonymous account. */
   email?: string;
   /** Ends every session of the account. */
   password?: string;
@@ -77,6 +79,9 @@ export class AuthAdminClient {
     }
     if (options.email !== undefined) {
       query.set('email', options.email);
+    }
+    if (options.anonymous !== undefined) {
+      query.set('anonymous', String(options.anonymous));
     }
     return this.#send(userPageSchema, { method: 'GET', path: '/auth/v1/admin/users', query });
   }
@@ -120,6 +125,15 @@ export class AuthAdminClient {
       method: 'DELETE',
       path: userPath(id),
       ...(options.soft === true ? { query: new URLSearchParams({ soft: 'true' }) } : {}),
+    });
+    return response.error === null ? success(null) : failure(response.error);
+  }
+
+  /** Removes a factor of a user who lost their device, once their identity is checked. */
+  async deleteFactor(parameters: { userId: string; factorId: string }): Promise<Result<null>> {
+    const response = await this.#transport.send({
+      method: 'DELETE',
+      path: `${userPath(parameters.userId)}/factors/${encodeURIComponent(parameters.factorId)}`,
     });
     return response.error === null ? success(null) : failure(response.error);
   }

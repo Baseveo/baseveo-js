@@ -1,9 +1,10 @@
 /**
  * Runs the SDK against a real Baseveo stack (baseveo-infra's Compose file). Needs the `todos`
  * table from baseveo-infra's README and these variables:
- * BASEVEO_URL, BASEVEO_ANON_KEY and BASEVEO_SERVICE_ROLE_KEY.
+ * BASEVEO_URL, BASEVEO_ANON_KEY and BASEVEO_SERVICE_ROLE_KEY. The second-factor and anonymous
+ * tests run only on a stack with MFA_ENCRYPTION_KEY and ANONYMOUS_SIGN_IN_ENABLED=true.
  */
-import { randomUUID } from 'node:crypto';
+import { createHmac, randomUUID } from 'node:crypto';
 
 import { beforeAll, describe, expect, it, vi } from 'vitest';
 import { z } from 'zod';
@@ -398,5 +399,97 @@ describe('channels against a running stack', () => {
     );
     expect(accepted).toEqual({ status: 'joined' });
     service.realtime.disconnect();
+  });
+});
+
+/** Decodes an unpadded base32 secret, as the auth service gives it. */
+function base32Bytes(secret: string): Buffer {
+  const alphabet = 'ABCDEFGHIJKLMNOPQRSTUVWXYZ234567';
+  let bits = '';
+  for (const char of secret) {
+    bits += alphabet.indexOf(char).toString(2).padStart(5, '0');
+  }
+  const bytes = bits.match(/.{8}/g) ?? [];
+  return Buffer.from(bytes.map((byte) => parseInt(byte, 2)));
+}
+
+/** The code an authenticator app would show now, as RFC 6238 computes it. */
+function currentTOTPCode(secret: string): string {
+  const counter = Buffer.alloc(8);
+  counter.writeBigUInt64BE(BigInt(Math.floor(Date.now() / 30_000)));
+  const digest = createHmac('sha1', base32Bytes(secret)).update(counter).digest();
+  const offset = (digest.at(-1) ?? 0) & 15;
+  return ((digest.readUInt32BE(offset) & 0x7fffffff) % 1_000_000).toString().padStart(6, '0');
+}
+
+// These need MFA_ENCRYPTION_KEY and ANONYMOUS_SIGN_IN_ENABLED=true on the stack: a test whose
+// feature is off is skipped rather than failed, since both are off by default.
+describe('second factors and anonymous users against a running stack', () => {
+  let mfaEnabled = false;
+  let anonymousSignInEnabled = false;
+
+  beforeAll(async () => {
+    const { data } = await createClient({ url, apiKey: anonKey }).auth.getSettings();
+    mfaEnabled = data?.mfa_enabled ?? false;
+    anonymousSignInEnabled = data?.anonymous_sign_in_enabled ?? false;
+  });
+
+  it('raises the session to aal2 with a TOTP code', async (context) => {
+    context.skip(!mfaEnabled, 'MFA_ENCRYPTION_KEY is not set on the stack');
+    const client = await signedUpClient();
+    const enrolment = await client.auth.mfa.enroll({ friendlyName: 'Phone' });
+    const factorId = enrolment.data?.id ?? '';
+
+    const verified = await client.auth.mfa.challengeAndVerify({
+      factorId,
+      code: currentTOTPCode(enrolment.data?.totp.secret ?? ''),
+    });
+
+    expect(verified.error).toBeNull();
+    expect((await client.auth.mfa.getAuthenticatorAssuranceLevel()).data).toMatchObject({
+      currentLevel: 'aal2',
+      nextLevel: 'aal2',
+    });
+    expect((await client.auth.mfa.listFactors()).data?.totp.map((factor) => factor.id)).toEqual([
+      factorId,
+    ]);
+  });
+
+  it('refuses a wrong code and keeps the session at aal1', async (context) => {
+    context.skip(!mfaEnabled, 'MFA_ENCRYPTION_KEY is not set on the stack');
+    const client = await signedUpClient();
+    const enrolment = await client.auth.mfa.enroll();
+    const rightCode = currentTOTPCode(enrolment.data?.totp.secret ?? '');
+
+    const { error } = await client.auth.mfa.challengeAndVerify({
+      factorId: enrolment.data?.id ?? '',
+      code: rightCode === '000000' ? '111111' : '000000',
+    });
+
+    expect(error?.details.reason).toBe('invalid_code');
+    expect((await client.auth.mfa.getAuthenticatorAssuranceLevel()).data?.currentLevel).toBe(
+      'aal1',
+    );
+  });
+
+  it('opens a session for an anonymous user', async (context) => {
+    context.skip(!anonymousSignInEnabled, 'ANONYMOUS_SIGN_IN_ENABLED is not true on the stack');
+    const client = createClient({ url, apiKey: anonKey });
+
+    const { data, error } = await client.auth.signInAnonymously({ data: { cart: 3 } });
+
+    expect(error).toBeNull();
+    expect(data?.user).toMatchObject({ is_anonymous: true, email: null });
+    expect(data?.user.user_metadata).toEqual({ cart: 3 });
+  });
+
+  it('lists anonymous users to the service role', async (context) => {
+    context.skip(!anonymousSignInEnabled, 'ANONYMOUS_SIGN_IN_ENABLED is not true on the stack');
+    const signedIn = await createClient({ url, apiKey: anonKey }).auth.signInAnonymously();
+    const service = createClient({ url, apiKey: serviceRoleKey });
+
+    const { data } = await service.auth.admin.listUsers({ anonymous: true, perPage: 1000 });
+
+    expect(data?.users.map((user) => user.id)).toContain(signedIn.data?.user.id);
   });
 });

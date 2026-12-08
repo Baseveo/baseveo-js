@@ -98,6 +98,8 @@ export function userBody(changes: Record<string, unknown> = {}) {
     deleted_at: null,
     user_metadata: {},
     app_metadata: { provider: 'email', providers: ['email'] },
+    is_anonymous: false,
+    factors: [],
     ...changes,
   };
 }

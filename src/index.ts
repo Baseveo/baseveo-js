@@ -28,7 +28,16 @@ export {
   type ListUsersOptions,
   type UserPage,
 } from './auth-admin.js';
-export { type Metadata, type User } from './auth-user.js';
+export {
+  AuthMFAClient,
+  type AssuranceLevel,
+  type AssuranceLevels,
+  type AuthenticationMethod,
+  type Challenge,
+  type Enrolment,
+  type FactorList,
+} from './auth-mfa.js';
+export { type Factor, type Metadata, type User } from './auth-user.js';
 export {
   FilterBuilder,
   QueryBuilder,

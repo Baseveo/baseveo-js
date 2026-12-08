@@ -52,7 +52,7 @@ await baseveo.auth.signOut(); // ou { scope: 'global' }, ou { scope: 'others' } 
 const { data: settings } = await baseveo.auth.getSettings(); // fournisseurs, emails, confirmation
 
 const unsubscribe = baseveo.auth.onAuthStateChange((event, session) => {
-  // SIGNED_IN, SIGNED_OUT, TOKEN_REFRESHED ou USER_UPDATED
+  // SIGNED_IN, SIGNED_OUT, TOKEN_REFRESHED, USER_UPDATED ou MFA_CHALLENGE_VERIFIED
 });
 ```
 
@@ -60,19 +60,52 @@ const unsubscribe = baseveo.auth.onAuthStateChange((event, session) => {
 
 Un changement d'adresse garde l'adresse actuelle jusqu'au lien envoyé à la nouvelle, qui est montrée en attendant dans `user.new_email`. Il demande l'envoi d'emails côté serveur (`email_disabled` sinon) et répond `rate_limited` s'il suit le précédent de moins d'une minute.
 
+### Second facteur (TOTP)
+
+Demande `MFA_ENCRYPTION_KEY` côté serveur (`mfa_enabled` dans `getSettings()`, `mfa_disabled` sinon).
+
+```ts
+const { data: enrolment } = await baseveo.auth.mfa.enroll({
+  friendlyName: 'Téléphone',
+  issuer: 'Mon app',
+});
+// enrolment.totp.qr_code : image SVG à mettre dans un <img> ; secret et uri montrés une seule fois
+await baseveo.auth.mfa.challengeAndVerify({ factorId: enrolment.id, code }); // session passée en aal2
+const { data: level } = await baseveo.auth.mfa.getAuthenticatorAssuranceLevel();
+if (level.currentLevel === 'aal1' && level.nextLevel === 'aal2') {
+  // l'utilisateur a un facteur vérifié : lui demander un code
+}
+await baseveo.auth.mfa.listFactors(); // { all, totp }, sans appel réseau
+await baseveo.auth.mfa.unenroll({ factorId });
+```
+
+Un code juste vérifie le facteur, élève la session à `aal2` et remplace la session gardée. Un code faux répond `mfa_verification_failed`, avec la raison dans `error.details.reason` (`invalid_code`, `challenge_expired`, `too_many_attempts`…). Une fois un facteur vérifié, changer de mot de passe ou d'adresse, ajouter ou retirer un facteur demandent une session `aal2` (`insufficient_aal` sinon). Les politiques RLS lisent le niveau par `baseveo.aal()`.
+
+### Connexion anonyme
+
+Demande `ANONYMOUS_SIGN_IN_ENABLED=true` côté serveur (`anonymous_sign_in_disabled` sinon).
+
+```ts
+const { data } = await baseveo.auth.signInAnonymously({ data: { cart: 3 } }); // user.is_anonymous, email null
+await baseveo.auth.updateUser({ email }); // le lien envoyé à cette adresse convertit le compte, même id
+```
+
+Un utilisateur anonyme a le rôle `authenticated` : les politiques le distinguent par `baseveo.is_anonymous()`. Il ne peut ni choisir de mot de passe avant d'avoir une adresse, ni ajouter de second facteur (`anonymous_user`).
+
 ### Administration
 
 Sur un serveur seulement, avec la clé `service_role` : les autres rôles reçoivent `forbidden`. Ces appels partent avec la clé d'API, même si un utilisateur est connecté sur ce client.
 
 ```ts
 const admin = createClient({ url, apiKey: serviceRoleKey }).auth.admin;
-await admin.listUsers({ page: 1, perPage: 50, email: 'example.com' }); // { users, total }
+await admin.listUsers({ page: 1, perPage: 50, email: 'example.com' }); // { users, total }, ou { anonymous: true }
 await admin.createUser({ email, password });
 await admin.getUserById(id);
 await admin.updateUserById(id, { appMetadata: { plan: 'pro' }, banDuration: '24h' });
 await admin.deleteUser(id, { soft: true }); // garde la ligne, libère l'adresse
 await admin.generateLink({ type: 'recovery', email }); // { action_link, email_otp, … }, sans email
 await admin.inviteUserByEmail(email, { data: { team: 'ops' } });
+await admin.deleteFactor({ userId: id, factorId }); // pour un utilisateur qui a perdu son téléphone
 ```
 
 `updateUserById` accepte `email` (appliquée et confirmée aussitôt), `password` et `banDuration` (qui ferment toutes les sessions ; `none` lève le bannissement), `emailConfirm`, `userMetadata` et `appMetadata`. Un utilisateur banni reçoit `user_banned` à la connexion. `generateLink` demande `SITE_URL` côté serveur et prend `type` `signup` (avec `password`), `invite`, `magiclink`, `recovery` ou `email_change` (avec `newEmail`).
@@ -281,7 +314,7 @@ pnpm install && pnpm check
 
 Lance Prettier, ESLint, le type-check, les tests unitaires (Vitest, sans réseau) puis la compilation.
 
-Tests d'intégration contre la pile de `baseveo-infra` lancée en local. Ils demandent la table `todos` de `baseveo-rest/README.md` (droits `SELECT`, `INSERT`, `UPDATE`, `DELETE` pour `authenticated`), créent deux comptes à chaque passage, un bucket qu'ils suppriment à la fin, et rejoignent des canaux aux noms tirés au hasard :
+Tests d'intégration contre la pile de `baseveo-infra` lancée en local. Ils demandent la table `todos` de `baseveo-rest/README.md` (droits `SELECT`, `INSERT`, `UPDATE`, `DELETE` pour `authenticated`), créent deux comptes à chaque passage, un bucket qu'ils suppriment à la fin, et rejoignent des canaux aux noms tirés au hasard. Les tests du second facteur et de la connexion anonyme sont sautés si la pile n'a pas `MFA_ENCRYPTION_KEY` et `ANONYMOUS_SIGN_IN_ENABLED=true` :
 
 ```bash
 set -a; . ../baseveo-infra/compose/.env; set +a

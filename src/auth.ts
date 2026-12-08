@@ -6,6 +6,7 @@
 import { z } from 'zod';
 
 import { AuthAdminClient } from './auth-admin.js';
+import { AuthMFAClient } from './auth-mfa.js';
 import { userSchema, type Metadata, type User } from './auth-user.js';
 import { BaseveoError, failure, parseWith, success, type Result, type Transport } from './http.js';
 
@@ -26,6 +27,10 @@ const settingsSchema = z.object({
   email_enabled: z.boolean(),
   /** Whether sign-up waits for the address to be confirmed before opening a session. */
   email_confirmation_required: z.boolean(),
+  /** Whether users can enrol TOTP second factors. */
+  mfa_enabled: z.boolean(),
+  /** Whether `signInAnonymously` is open. */
+  anonymous_sign_in_enabled: z.boolean(),
 });
 
 /** How the project lets users in, for a sign-in screen to show the right choices. */
@@ -65,7 +70,8 @@ export interface UserUpdate {
 export type SignOutScope = 'local' | 'global' | 'others';
 
 /** What happened to the session. */
-export type AuthEvent = 'SIGNED_IN' | 'SIGNED_OUT' | 'TOKEN_REFRESHED' | 'USER_UPDATED';
+export type AuthEvent =
+  'SIGNED_IN' | 'SIGNED_OUT' | 'TOKEN_REFRESHED' | 'USER_UPDATED' | 'MFA_CHALLENGE_VERIFIED';
 
 /** Called when the session changes; `session` is `null` after sign-out. */
 export type AuthListener = (event: AuthEvent, session: Session | null) => void;
@@ -96,12 +102,35 @@ export class AuthClient {
   #refreshing: Promise<Result<Session>> | undefined;
   /** Account administration; works only for a client created with the service role key. */
   readonly admin: AuthAdminClient;
+  /** Second factors of the signed-in user. */
+  readonly mfa: AuthMFAClient<Session>;
 
   constructor(transport: Transport, storage: SessionStorage | undefined, storageKey: string) {
     this.#transport = transport;
     this.#storage = storage;
     this.#storageKey = storageKey;
     this.admin = new AuthAdminClient(transport);
+    this.mfa = new AuthMFAClient(transport, {
+      getSession: () => this.getSession(),
+      adoptVerifiedSession: async (response) => {
+        const session = parseWith(sessionSchema, response);
+        if (session.error === null) {
+          await this.#replaceSession(session.data, 'MFA_CHALLENGE_VERIFIED');
+        }
+        return session;
+      },
+      forgetFactor: async (factorId) => {
+        const current = this.#session;
+        if (current === null) {
+          return;
+        }
+        const factors = current.user.factors.filter((factor) => factor.id !== factorId);
+        await this.#replaceSession(
+          { ...current, user: { ...current.user, factors } },
+          'USER_UPDATED',
+        );
+      },
+    });
   }
 
   /** Creates an account and signs it in. `data` becomes its `user_metadata`. */
@@ -111,6 +140,16 @@ export class AuthClient {
       password: credentials.password,
       data: credentials.data,
     });
+  }
+
+  /**
+   * Creates a user without address or password and signs them in, so a visitor can start
+   * before signing up; `data` becomes their `user_metadata`. They keep their account, and its
+   * rows, by giving an address with `updateUser({ email })` and confirming it. Needs
+   * `ANONYMOUS_SIGN_IN_ENABLED` on the server.
+   */
+  async signInAnonymously(options: { data?: Metadata } = {}): Promise<Result<Session>> {
+    return this.#startSession('/auth/v1/anonymous', undefined, { data: options.data });
   }
 
   /** Signs in with email and password. */

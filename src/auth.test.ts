@@ -332,6 +332,8 @@ describe('reading the settings', () => {
       providers: ['email', 'github'],
       email_enabled: true,
       email_confirmation_required: false,
+      mfa_enabled: true,
+      anonymous_sign_in_enabled: false,
     };
     const { client, server } = clientWith([{ status: 200, body: settings }]);
 
