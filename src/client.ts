@@ -101,6 +101,7 @@ export function createClient(options: ClientOptions): BaseveoClient {
   const transport = new Transport(url, settings.apiKey, fetch);
   const auth = new AuthClient(
     transport,
+    url,
     options.storage,
     settings.storageKey ?? `baseveo-session-${new URL(url).host}`,
   );
