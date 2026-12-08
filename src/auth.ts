@@ -20,6 +20,9 @@ const sessionSchema = z.object({
   user: userSchema,
 });
 
+// Sign-up's answer when the account must confirm its address before getting a session.
+const confirmationSentSchema = z.object({ confirmation_sent: z.literal(true) });
+
 const settingsSchema = z.object({
   /** `email` when sign-in by password is open, then the configured OAuth providers. */
   providers: z.array(z.string()),
@@ -60,6 +63,26 @@ export interface UserUpdate {
   /** Ends the other sessions and cancels a pending address change. */
   password?: string;
   /** Merged into `user_metadata`. */
+  data?: Metadata;
+}
+
+/** What an email link or code is for, as its `type` parameter says. */
+export type EmailLinkType = 'signup' | 'recovery' | 'magiclink' | 'email_change' | 'invite';
+
+/**
+ * Proof from an email: the `type` and `token` of the link the application's page was opened
+ * with, or the 6-digit code with the address it was sent to. An `email_change` code is checked
+ * with the account's current address.
+ */
+export type VerifyOtpParams =
+  { type: EmailLinkType; token: string } | { type: EmailLinkType; email: string; code: string };
+
+/** The address to send a sign-in link and code to. */
+export interface SignInWithOtpCredentials {
+  email: string;
+  /** Creates an account without a password for an unknown address; `true` by default. */
+  createUser?: boolean;
+  /** The `user_metadata` of an account created here. */
   data?: Metadata;
 }
 
@@ -134,11 +157,68 @@ export class AuthClient {
     });
   }
 
-  /** Creates an account and signs it in. `data` becomes its `user_metadata`. */
-  async signUp(credentials: SignUpCredentials): Promise<Result<Session>> {
-    return this.#startSession('/auth/v1/signup', undefined, {
+  /**
+   * Creates an account and signs it in. `data` becomes its `user_metadata`. When the server
+   * requires the address to be confirmed first, `data` is `null`: the user signs in with the
+   * link or code of the email they receive, through `verifyOtp`. The answer is then the same
+   * whether or not the address already had an account.
+   */
+  async signUp(credentials: SignUpCredentials): Promise<Result<Session | null>> {
+    const response = await this.#transport.send({
+      method: 'POST',
+      path: '/auth/v1/signup',
+      body: { email: credentials.email, password: credentials.password, data: credentials.data },
+    });
+    if (response.error !== null) {
+      return failure(response.error);
+    }
+    if (confirmationSentSchema.safeParse(response.data).success) {
+      return success(null);
+    }
+    return this.#adoptNewSession(response.data);
+  }
+
+  /**
+   * Signs in with an email's link or code: confirms an address, signs in after `signInWithOtp`,
+   * accepts an invitation, confirms an address change, or opens the session in which the user
+   * chooses a new password through `updateUser` after `resetPasswordForEmail`. A link's page
+   * should remove the token from its URL once it is used.
+   */
+  async verifyOtp(params: VerifyOtpParams): Promise<Result<Session>> {
+    const body =
+      'token' in params
+        ? { type: params.type, token: params.token }
+        : { type: params.type, email: params.email, code: params.code };
+    return this.#startSession('/auth/v1/verify', undefined, body);
+  }
+
+  /**
+   * Sends the sign-up confirmation email again, with a new link and code that replace the
+   * previous ones. The answer is the same whether or not an email is sent, so it reveals no
+   * account.
+   */
+  async resend(options: { email: string }): Promise<Result<null>> {
+    return this.#requestEmail('/auth/v1/resend', { email: options.email });
+  }
+
+  /**
+   * Sends a password reset email. Its link or code, given to `verifyOtp` with type `recovery`,
+   * opens a session in which `updateUser({ password })` sets the new password. The answer is the
+   * same whether or not the address has an account.
+   */
+  async resetPasswordForEmail(email: string): Promise<Result<null>> {
+    return this.#requestEmail('/auth/v1/recover', { email });
+  }
+
+  /**
+   * Sends a sign-in email, whose link or code, given to `verifyOtp` with type `magiclink`,
+   * opens a session without a password. The answer is the same whether or not the address has
+   * an account.
+   */
+  async signInWithOtp(credentials: SignInWithOtpCredentials): Promise<Result<null>> {
+    return this.#requestEmail('/auth/v1/otp', {
       email: credentials.email,
-      password: credentials.password,
+      create_user: credentials.createUser,
       data: credentials.data,
     });
   }
@@ -306,12 +386,23 @@ export class AuthClient {
     if (response.error !== null) {
       return failure(response.error);
     }
-    const session = parseWith(sessionSchema, response.data);
+    return this.#adoptNewSession(response.data);
+  }
+
+  /** Checks a session the server has just opened, then keeps and announces it. */
+  async #adoptNewSession(response: unknown): Promise<Result<Session>> {
+    const session = parseWith(sessionSchema, response);
     if (session.error === null) {
       await this.#load();
       await this.#replaceSession(session.data, 'SIGNED_IN');
     }
     return session;
+  }
+
+  /** Asks the server to send an email; it answers without a body. */
+  async #requestEmail(path: string, body: Record<string, unknown>): Promise<Result<null>> {
+    const response = await this.#transport.send({ method: 'POST', path, body });
+    return response.error === null ? success(null) : failure(response.error);
   }
 
   async #refresh(): Promise<Result<Session>> {
