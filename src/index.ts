@@ -13,12 +13,15 @@ export {
   type AuthEvent,
   type AuthListener,
   type Credentials,
+  type EmailLinkType,
   type Session,
   type SessionStorage,
   type Settings,
+  type SignInWithOtpCredentials,
   type SignOutScope,
   type SignUpCredentials,
   type UserUpdate,
+  type VerifyOtpParams,
 } from './auth.js';
 export {
   AuthAdminClient,

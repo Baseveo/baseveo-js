@@ -50,7 +50,7 @@ if (error) {
 ## Authentication
 
 ```ts
-await baseveo.auth.signUp({ email, password, data: { name: 'Alice' } }); // creates the account and signs in
+await baseveo.auth.signUp({ email, password, data: { name: 'Alice' } }); // creates the account and signs in, or null until confirmed
 await baseveo.auth.signInWithPassword({ email, password });
 const { data: user } = await baseveo.auth.getUser();
 await baseveo.auth.updateUser({ data: { theme: 'dark', lang: null } }); // lang is removed
@@ -64,6 +64,27 @@ const unsubscribe = baseveo.auth.onAuthStateChange((event, session) => {
 ```
 
 `data` becomes `user_metadata`, which the user writes themselves; `app_metadata` can only be written with the `service_role` key. Both are limited to 4 KiB and travel in the access token, where RLS policies read them through `baseveo.user_metadata()` and `baseveo.app_metadata()`. Only `app_metadata` is suitable for access decisions. A change only reaches the token on refresh: call `refreshSession()` after `updateUser({ data })` so policies see it. `updateUser` updates the session's user and announces `USER_UPDATED`.
+
+### Email links and codes
+
+```ts
+await baseveo.auth.signInWithOtp({ email }); // or { email, createUser: false }, or { email, data }
+await baseveo.auth.resetPasswordForEmail(email);
+await baseveo.auth.resend({ email }); // the sign-up confirmation, again
+
+// On the page SITE_URL opens, with ?type=…&token=… in its URL:
+const params = new URLSearchParams(location.search);
+await baseveo.auth.verifyOtp({
+  type: params.get('type') as EmailLinkType,
+  token: params.get('token') ?? '',
+});
+history.replaceState(null, '', location.pathname); // the token must not stay in the URL
+
+// Or with the 6-digit code of the same email, typed by the user:
+await baseveo.auth.verifyOtp({ type: 'magiclink', email, code: '123456' });
+```
+
+Each email carries a link and a 6-digit code, usable once between them. `type` is `signup`, `recovery`, `magiclink`, `email_change` or `invite`. `verifyOtp` signs the user in and announces `SIGNED_IN`; after `recovery`, the application asks for the new password and sends it with `updateUser({ password })`. When the server requires address confirmation, `signUp` returns `data: null` and the session only comes from `verifyOtp` with type `signup`, whether or not the address already had an account. `signInWithOtp`, `resetPasswordForEmail` and `resend` answer the same whether or not the address has an account, and `email_disabled` when the server has no SMTP. A refused link or code gives `invalid_link`, with `details.reason` `link_used`, `link_expired`, `unknown_link` or `invalid_code`.
 
 An email change keeps the current address until the link sent to the new one is used; meanwhile the new one is shown in `user.new_email`. It requires email sending on the server side (`email_disabled` otherwise) and answers `rate_limited` if it follows the previous one by less than a minute.
 
@@ -331,7 +352,7 @@ BASEVEO_URL=http://localhost:8000 BASEVEO_ANON_KEY="$ANON_KEY" BASEVEO_SERVICE_R
 ## Not done yet
 
 - Multipart uploads and progress tracking for large files.
-- Email links and codes (`verify`, `resend`, `recover`, `otp`) and OAuth sign-in: the service serves them, the SDK does not call them yet. A sign-up that waits for address confirmation therefore fails in `signUp`, for lack of a session.
+- OAuth sign-in: the service serves it, the SDK does not call it yet.
 - Live session sync between tabs: a tab learns of a sign-in, refresh or sign-out in another tab only at its own next refresh, not when it happens.
 - An `in` list value cannot contain a double quote, and `like` cannot search for a literal `*`: the service's syntax has no escaping.
 
