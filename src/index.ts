@@ -42,6 +42,8 @@ export {
   type Challenge,
   type Enrolment,
   type FactorList,
+  type RecoveryCodes,
+  type RecoveryCodesStatus,
 } from './auth-mfa.js';
 export { type Factor, type Metadata, type User } from './auth-user.js';
 export {
