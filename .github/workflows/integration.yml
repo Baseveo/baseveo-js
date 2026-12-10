@@ -1,10 +1,16 @@
 # Runs the SDK's integration suite against a Baseveo stack started from published artifacts:
 # the CLI binary of one release and the service images of the same version, never sources.
 # Run by hand before qualifying a release candidate (releasing.md in Baseveo/baseveo-docs),
-# and by release.yml before the SDK is published.
+# by release.yml before the SDK is published, and on pull requests that change it.
 name: integration
 
 on:
+  # A change to this workflow or its migration is tested on its pull request, against the
+  # latest release.
+  pull_request:
+    paths:
+      - .github/workflows/integration.yml
+      - .github/integration/**
   workflow_dispatch:
     inputs:
       version:
