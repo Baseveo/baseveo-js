@@ -6,7 +6,7 @@ import { fakeFetch, sessionBody, userBody, type FakeAnswer } from './test-suppor
 function adminWith(...answers: FakeAnswer[]) {
   const server = fakeFetch(...answers);
   const client = createClient({
-    url: 'https://demo.baseveo.dev',
+    url: 'https://demo.example.test',
     apiKey: 'service-key',
     fetch: server.fetch,
   });

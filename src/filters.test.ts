@@ -7,7 +7,7 @@ import { fakeFetch, type FakeAnswer } from './test-support/fake-fetch.js';
 function clientWith(...answers: FakeAnswer[]) {
   const server = fakeFetch(...answers);
   const client = createClient({
-    url: 'https://demo.baseveo.dev',
+    url: 'https://demo.example.test',
     apiKey: 'public-key',
     fetch: server.fetch,
   });

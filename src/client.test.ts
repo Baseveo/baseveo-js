@@ -8,11 +8,11 @@ const farFuture = 4_102_444_800; // 2100-01-01, so the session never needs a ref
 
 describe('createClient', () => {
   it('drops the trailing slash from the project URL', () => {
-    const options = { url: 'https://demo.baseveo.dev/', apiKey: 'public-key' };
+    const options = { url: 'https://demo.example.test/', apiKey: 'public-key' };
 
     const client = createClient(options);
 
-    expect(client.url).toBe('https://demo.baseveo.dev');
+    expect(client.url).toBe('https://demo.example.test');
   });
 
   it('rejects a project URL that is not a URL', () => {
@@ -24,7 +24,7 @@ describe('createClient', () => {
   });
 
   it('rejects an empty API key', () => {
-    const options = { url: 'https://demo.baseveo.dev', apiKey: '' };
+    const options = { url: 'https://demo.example.test', apiKey: '' };
 
     const create = () => createClient(options);
 
@@ -36,7 +36,7 @@ describe('table requests', () => {
   it('run with the API key when nobody is signed in', async () => {
     const server = fakeFetch({ status: 200, body: [] });
     const client = createClient({
-      url: 'https://demo.baseveo.dev',
+      url: 'https://demo.example.test',
       apiKey: 'public-key',
       fetch: server.fetch,
     });
@@ -55,7 +55,7 @@ describe('table requests', () => {
       { status: 200, body: [] },
     );
     const client = createClient({
-      url: 'https://demo.baseveo.dev',
+      url: 'https://demo.example.test',
       apiKey: 'public-key',
       fetch: server.fetch,
     });
@@ -75,7 +75,7 @@ describe('table requests', () => {
       { networkError: 'offline' },
     );
     const client = createClient({
-      url: 'https://demo.baseveo.dev',
+      url: 'https://demo.example.test',
       apiKey: 'public-key',
       fetch: server.fetch,
     });

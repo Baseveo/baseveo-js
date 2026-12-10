@@ -12,7 +12,7 @@ const randomBytes = Uint8Array.from({ length: 32 }, (_, index) => index);
 const codeVerifier = 'AAECAwQFBgcICQoLDA0ODxAREhMUFRYXGBkaGxwdHh8';
 const codeChallenge = '6oZqdX5MOLq_qBJ8vppAnT4fk6AP8UiP9zX8-Rev_9A';
 const authorizeUrl =
-  'https://demo.baseveo.dev/auth/v1/authorize?provider=github' +
+  'https://demo.example.test/auth/v1/authorize?provider=github' +
   '&redirect_to=https%3A%2F%2Fapp.example%2Fcallback' +
   `&code_challenge=${codeChallenge}&code_challenge_method=S256`;
 
@@ -35,7 +35,7 @@ function memoryStorage(
 function clientWith(answers: FakeAnswer[], storage?: SessionStorage) {
   const server = fakeFetch(...answers);
   const client = createClient({
-    url: 'https://demo.baseveo.dev',
+    url: 'https://demo.example.test',
     apiKey: 'public-key',
     fetch: server.fetch,
     ...(storage === undefined ? {} : { storage, storageKey: 'session' }),
@@ -98,7 +98,7 @@ describe('starting an OAuth sign-in', () => {
     const { data } = await client.auth.signInWithOAuth({ provider: 'google' });
 
     expect(data?.url).toBe(
-      'https://demo.baseveo.dev/auth/v1/authorize?provider=google' +
+      'https://demo.example.test/auth/v1/authorize?provider=google' +
         `&code_challenge=${codeChallenge}&code_challenge_method=S256`,
     );
   });

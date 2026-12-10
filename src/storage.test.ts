@@ -26,7 +26,7 @@ const photosBucket = {
 function clientWith(...answers: FakeAnswer[]) {
   const server = fakeFetch(...answers);
   const client = createClient({
-    url: 'https://demo.baseveo.dev',
+    url: 'https://demo.example.test',
     apiKey: 'public-key',
     fetch: server.fetch,
   });
@@ -186,7 +186,7 @@ describe('managing files', () => {
 
     const { data } = client.storage.from('logos').getPublicUrl('brand/logo.svg');
 
-    expect(data).toBe('https://demo.baseveo.dev/storage/v1/public/logos/brand/logo.svg');
+    expect(data).toBe('https://demo.example.test/storage/v1/public/logos/brand/logo.svg');
   });
 });
 
@@ -331,7 +331,7 @@ describe('signed URLs', () => {
       .createSignedUrl('alice/cat.jpg', 3600, { download: 'chat.jpg' });
 
     expect(data?.signedUrl).toBe(
-      'https://demo.baseveo.dev/storage/v1/sign/photos/alice/cat.jpg?token=abc&download=chat.jpg',
+      'https://demo.example.test/storage/v1/sign/photos/alice/cat.jpg?token=abc&download=chat.jpg',
     );
     expect(server.sent[0]?.url.pathname).toBe('/storage/v1/sign/photos/alice/cat.jpg');
     expect(server.sent[0]?.body).toEqual({ expires_in: 3600 });
@@ -349,7 +349,10 @@ describe('signed URLs', () => {
     const { data } = await client.storage.from('photos').createSignedUrls(['a.jpg', 'b.jpg'], 60);
 
     expect(data).toEqual([
-      { path: 'a.jpg', signedUrl: 'https://demo.baseveo.dev/storage/v1/sign/photos/a.jpg?token=a' },
+      {
+        path: 'a.jpg',
+        signedUrl: 'https://demo.example.test/storage/v1/sign/photos/a.jpg?token=a',
+      },
       { path: 'b.jpg', error: 'not_found' },
     ]);
     expect(server.sent[0]?.body).toEqual({ names: ['a.jpg', 'b.jpg'], expires_in: 60 });
@@ -371,7 +374,7 @@ describe('signed URLs', () => {
     });
 
     expect(signed.data).toEqual({
-      signedUrl: 'https://demo.baseveo.dev/storage/v1/upload/sign/photos/cat.jpg?token=t0k3n',
+      signedUrl: 'https://demo.example.test/storage/v1/upload/sign/photos/cat.jpg?token=t0k3n',
       token: 't0k3n',
       path: 'cat.jpg',
     });
@@ -388,6 +391,6 @@ describe('signed URLs', () => {
 
     const { data } = client.storage.from('logos').getPublicUrl('logo.svg', { download: true });
 
-    expect(data).toBe('https://demo.baseveo.dev/storage/v1/public/logos/logo.svg?download');
+    expect(data).toBe('https://demo.example.test/storage/v1/public/logos/logo.svg?download');
   });
 });

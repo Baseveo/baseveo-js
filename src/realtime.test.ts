@@ -77,7 +77,7 @@ function fakeAuth(token: Result<string | undefined>): TokenSource & {
   return auth;
 }
 
-const url = 'https://demo.baseveo.dev';
+const url = 'https://demo.example.test';
 
 async function opened(server: FakeServer): Promise<void> {
   server.current().open();
@@ -108,7 +108,7 @@ describe('subscribe', () => {
     realtime.subscribe({ table: 'tasks' }, { onChange: vi.fn() });
 
     expect(server.urls).toEqual([
-      'wss://demo.baseveo.dev/realtime/v1/websocket?apikey=public%20key',
+      'wss://demo.example.test/realtime/v1/websocket?apikey=public%20key',
     ]);
   });
 
