@@ -1,0 +1,99 @@
+# Runs when a version tag (v1.2.3, v1.2.3-rc.1) is pushed: runs the checks and the integration
+# suite against the latest Baseveo release, publishes the package to npm with provenance, then
+# creates the GitHub release. The SDK has its own version (decision 0027): the tag must match
+# the version in package.json.
+name: release
+
+on:
+  push:
+    tags: ['v*.*.*']
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  integration:
+    permissions:
+      contents: read
+      packages: read
+    uses: ./.github/workflows/integration.yml
+    secrets:
+      BASEVEO_CLI_READ_TOKEN: ${{ secrets.BASEVEO_CLI_READ_TOKEN }}
+
+  publish:
+    needs: integration
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    permissions:
+      contents: read
+      # Trusted publishing and provenance: npm trusts the OIDC token of this workflow.
+      id-token: write
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
+        with:
+          version: 10.33.3
+      # No cache: the package is published, and a cache written by another workflow could slip
+      # into it.
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: 24
+          package-manager-cache: false
+      # The tag comes through env, never pasted into a script, so it cannot inject commands.
+      - name: Check the tag against package.json and choose the npm dist-tag
+        env:
+          TAG: ${{ github.ref_name }}
+        run: |
+          version=$(node -p 'require("./package.json").version')
+          if [ "v$version" != "$TAG" ]; then
+            echo "::error::tag $TAG does not match version $version in package.json"
+            exit 1
+          fi
+          # A pre-release (1.1.0-rc.1) goes to next, so that npm install does not pick it.
+          case "$version" in
+            *-*) echo "DIST_TAG=next" >> "$GITHUB_ENV" ;;
+            *) echo "DIST_TAG=latest" >> "$GITHUB_ENV" ;;
+          esac
+      # Trusted publishing needs npm 11.5.1 or later.
+      - name: Check the npm version
+        run: |
+          npm --version
+          node -e 'const [a, b, c] = process.argv[1].split(".").map(Number); process.exit(a > 11 || (a === 11 && (b > 5 || (b === 5 && c >= 1))) ? 0 : 1)' "$(npm --version)"
+      - run: pnpm install --frozen-lockfile
+      - run: pnpm check
+      # Trusted publishing (OIDC) is the normal way, with no stored token. NPM_TOKEN is only for
+      # a publish that trusted publishing cannot do, such as the very first one if npm refuses
+      # to set up a trusted publisher before the package exists: remove the secret afterwards.
+      - name: Publish to npm
+        env:
+          NPM_TOKEN: ${{ secrets.NPM_TOKEN }}
+        run: |
+          if [ -n "$NPM_TOKEN" ]; then
+            printf '//registry.npmjs.org/:_authToken=%s\n' "$NPM_TOKEN" > "$RUNNER_TEMP/.npmrc"
+            export NPM_CONFIG_USERCONFIG="$RUNNER_TEMP/.npmrc"
+          fi
+          npm publish --provenance --access public --tag "$DIST_TAG"
+
+  github-release:
+    needs: [integration, publish]
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      contents: write
+    steps:
+      - name: Create the GitHub release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ github.ref_name }}
+          BASEVEO_VERSION: ${{ needs.integration.outputs.version }}
+        run: |
+          prerelease=
+          case "$TAG" in *-*) prerelease=--prerelease ;; esac
+          notes="Published on npm as \`@baseveo/baseveo-js@${TAG#v}\`. Integration suite passed against Baseveo $BASEVEO_VERSION."
+          gh release create "$TAG" --repo "$GITHUB_REPOSITORY" --verify-tag --generate-notes --notes "$notes" $prerelease

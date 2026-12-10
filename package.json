@@ -3,6 +3,22 @@
   "version": "0.0.0",
   "description": "Client SDK for Baseveo",
   "license": "Apache-2.0",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/Baseveo/baseveo-js.git"
+  },
+  "homepage": "https://github.com/Baseveo/baseveo-js#readme",
+  "bugs": {
+    "url": "https://github.com/Baseveo/baseveo-js/issues"
+  },
+  "keywords": [
+    "baseveo",
+    "backend",
+    "postgres",
+    "auth",
+    "storage",
+    "realtime"
+  ],
   "type": "module",
   "main": "./dist/index.js",
   "types": "./dist/index.d.ts",
@@ -15,6 +31,14 @@
   "files": [
     "dist"
   ],
+  "sideEffects": false,
+  "engines": {
+    "node": ">=22"
+  },
+  "publishConfig": {
+    "access": "public",
+    "provenance": true
+  },
   "scripts": {
     "build": "tsc -p tsconfig.build.json",
     "test": "vitest run",

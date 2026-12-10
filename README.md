@@ -6,11 +6,8 @@ Part of [Baseveo](https://github.com/Baseveo), an open source backend-as-a-servi
 
 ## Getting started
 
-The SDK is not published on npm yet. Build it from this repository, then add it to your app as a local dependency:
-
 ```bash
-pnpm install && pnpm build
-cd ../my-app && pnpm add ../baseveo-js
+npm install @baseveo/baseveo-js
 ```
 
 ```ts
@@ -24,6 +21,12 @@ const baseveo = createClient({
 ```
 
 The anon key can ship in an app. The `service_role` key bypasses RLS: server side only.
+
+## Versions
+
+The SDK has its own version number, separate from Baseveo's (decision 0027 in `baseveo-docs`). SDK 1.x works with Baseveo 1.x: it only calls `/v1` routes, which stay compatible within a major version of Baseveo (decision 0028). A method that uses a feature added in a later Baseveo minor version says which version it needs. Each [release](https://github.com/Baseveo/baseveo-js/releases) names the Baseveo version its integration suite passed against.
+
+Each package is published from a tag by GitHub Actions, with [npm provenance](https://docs.npmjs.com/generating-provenance-statements): `npm audit signatures` checks that it was built from this repository. Pre-releases (`1.1.0-rc.1`) go to the `next` dist-tag; `npm install` keeps taking `latest`.
 
 ## Results and errors
 
@@ -381,6 +384,14 @@ Integration tests against the `baseveo-infra` stack running locally. They requir
 set -a; . ../baseveo-infra/compose/.env; set +a
 BASEVEO_URL=http://localhost:8000 BASEVEO_ANON_KEY="$ANON_KEY" BASEVEO_SERVICE_ROLE_KEY="$SERVICE_ROLE_KEY" pnpm test:integration
 ```
+
+The `integration` workflow runs the same suite in CI against published artifacts only: the CLI of one Baseveo release, checked against its `SHA256SUMS`, starts the images of that version with second factors and anonymous sign-in turned on, and creates the `todos` table with a migration (`.github/integration/todos.sql`). A skipped test fails the run, since every feature is turned on. The stack's logs and the test results are kept as the run's artifact for 30 days. It runs before every SDK release and is started by hand for a Baseveo release candidate (Actions, integration, Run workflow, with the version such as `v1.0.0-rc.1`).
+
+## Releasing
+
+1. Set `version` in `package.json` to the new version (`1.2.0`, or `1.2.0-rc.1` for a pre-release) in a pull request, and merge it.
+2. Tag the merge commit: `git tag -a v1.2.0 -m v1.2.0 && git push origin v1.2.0`.
+3. `release.yml` checks that the tag matches `package.json`, runs `pnpm check` and the integration suite against the latest Baseveo release, publishes to npm, then creates the GitHub release. A published version never changes: if something is wrong, release the next one.
 
 ## Not done yet
 
