@@ -284,3 +284,83 @@ describe('administering factors and anonymous users', () => {
     expect(server.sent[0]?.url.search).toBe('?anonymous=true');
   });
 });
+
+describe('recovery codes', () => {
+  const aal2RecoveryToken = tokenWith({
+    aal: 'aal2',
+    amr: [
+      { method: 'password', timestamp: 100 },
+      { method: 'recovery_code', timestamp: 200 },
+    ],
+  });
+
+  it('generates codes with the access token', async () => {
+    const codes = Array.from({ length: 10 }, (_, index) => `0000${String(index)}-aaaaa`);
+    const { client, server } = await signedInWith(sessionWith(aal2Token, [verifiedFactor]), {
+      status: 200,
+      body: { codes },
+    });
+
+    const { data } = await client.auth.mfa.generateRecoveryCodes();
+
+    expect(data).toEqual({ codes });
+    expect(server.sent[1]?.method).toBe('POST');
+    expect(server.sent[1]?.url.pathname).toBe('/auth/v1/recovery-codes');
+    expect(server.sent[1]?.headers.authorization).toBe(`Bearer ${aal2Token}`);
+  });
+
+  it('reports a user without a verified factor', async () => {
+    const { client } = await signedInWith(sessionWith(aal1Token), {
+      status: 422,
+      body: { error: 'no_verified_factor', message: 'recovery codes need a verified factor first' },
+    });
+
+    const { error } = await client.auth.mfa.generateRecoveryCodes();
+
+    expect(error?.code).toBe('no_verified_factor');
+  });
+
+  it('reads how many codes remain', async () => {
+    const status = { remaining: 9, created_at: '2026-12-04T10:00:00Z' };
+    const { client, server } = await signedInWith(sessionWith(aal2Token, [verifiedFactor]), {
+      status: 200,
+      body: status,
+    });
+
+    const { data } = await client.auth.mfa.getRecoveryCodesStatus();
+
+    expect(data).toEqual(status);
+    expect(server.sent[1]?.method).toBe('GET');
+    expect(server.sent[1]?.url.pathname).toBe('/auth/v1/recovery-codes');
+  });
+
+  it('replaces the session with the aal2 one after a right code', async () => {
+    const { client, server, events } = await signedInWith(
+      sessionWith(aal1Token, [verifiedFactor]),
+      { status: 200, body: sessionWith(aal2RecoveryToken, [verifiedFactor]) },
+    );
+
+    await client.auth.mfa.verifyRecoveryCode({ code: '7k2mq-x9df4' });
+
+    expect(server.sent[1]?.url.pathname).toBe('/auth/v1/recovery-codes/verify');
+    expect(server.sent[1]?.body).toEqual({ code: '7k2mq-x9df4' });
+    expect((await client.auth.getSession()).data?.access_token).toBe(aal2RecoveryToken);
+    expect(events).toEqual(['MFA_CHALLENGE_VERIFIED']);
+  });
+
+  it('keeps the session after a wrong code', async () => {
+    const { client } = await signedInWith(sessionWith(aal1Token, [verifiedFactor]), {
+      status: 400,
+      body: {
+        error: 'mfa_verification_failed',
+        reason: 'invalid_code',
+        message: 'wrong or already used recovery code',
+      },
+    });
+
+    const { error } = await client.auth.mfa.verifyRecoveryCode({ code: '00000-00000' });
+
+    expect(error?.details.reason).toBe('invalid_code');
+    expect((await client.auth.getSession()).data?.access_token).toBe(aal1Token);
+  });
+});

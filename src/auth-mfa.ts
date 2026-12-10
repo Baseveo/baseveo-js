@@ -1,6 +1,6 @@
 /**
- * Second factors of the signed-in user: TOTP enrolment, challenges, verification and the
- * assurance level of the session (decision 0023).
+ * Second factors of the signed-in user: TOTP enrolment, challenges, verification, recovery codes
+ * and the assurance level of the session (decision 0023).
  * @module
  */
 import { z } from 'zod';
@@ -31,6 +31,18 @@ const challengeSchema = z.object({
   expires_at: z.number(),
 });
 
+const recoveryCodesSchema = z.object({
+  /** Ten one-time codes such as `7k2mq-x9df4`, shown only now. */
+  codes: z.array(z.string()),
+});
+
+const recoveryCodesStatusSchema = z.object({
+  /** How many codes are still unused. */
+  remaining: z.number(),
+  /** When the codes were generated, `null` when the user has none. */
+  created_at: z.string().nullable(),
+});
+
 const authenticationMethodSchema = z.object({ method: z.string(), timestamp: z.number() });
 
 const tokenClaimsSchema = z.object({
@@ -43,6 +55,12 @@ export type Enrolment = z.output<typeof enrolmentSchema>;
 
 /** A challenge to answer with a code within five minutes, from the same session. */
 export type Challenge = z.output<typeof challengeSchema>;
+
+/** New recovery codes, to show the user once so they keep them somewhere safe. */
+export type RecoveryCodes = z.output<typeof recoveryCodesSchema>;
+
+/** How many recovery codes the user has left, without revealing them. */
+export type RecoveryCodesStatus = z.output<typeof recoveryCodesStatusSchema>;
 
 /** One way the user proved who they are in this session, and when (Unix seconds). */
 export type AuthenticationMethod = z.output<typeof authenticationMethodSchema>;
@@ -180,6 +198,62 @@ export class AuthMFAClient<SessionType extends SessionShape> {
     return success(null);
   }
 
+  /**
+   * Generates ten new recovery codes, shown only now, which replace the previous ones. Needs a
+   * verified factor (`no_verified_factor` otherwise) and an `aal2` session.
+   */
+  async generateRecoveryCodes(): Promise<Result<RecoveryCodes>> {
+    const token = await this.#accessToken();
+    if (token.error !== null) {
+      return failure(token.error);
+    }
+    const response = await this.#transport.send({
+      method: 'POST',
+      path: recoveryCodesPath,
+      accessToken: token.data,
+    });
+    return response.error === null
+      ? parseWith(recoveryCodesSchema, response.data)
+      : failure(response.error);
+  }
+
+  /** Tells how many recovery codes remain unused, to suggest new ones when few are left. */
+  async getRecoveryCodesStatus(): Promise<Result<RecoveryCodesStatus>> {
+    const token = await this.#accessToken();
+    if (token.error !== null) {
+      return failure(token.error);
+    }
+    const response = await this.#transport.send({
+      method: 'GET',
+      path: recoveryCodesPath,
+      accessToken: token.data,
+    });
+    return response.error === null
+      ? parseWith(recoveryCodesStatusSchema, response.data)
+      : failure(response.error);
+  }
+
+  /**
+   * Uses up a recovery code in place of a code of the authenticator app, for a user who lost
+   * their device. A right code raises the session to `aal2` and replaces the kept session: the
+   * user can then remove the lost factor and enroll a new one.
+   */
+  async verifyRecoveryCode(options: { code: string }): Promise<Result<SessionType>> {
+    const token = await this.#accessToken();
+    if (token.error !== null) {
+      return failure(token.error);
+    }
+    const response = await this.#transport.send({
+      method: 'POST',
+      path: `${recoveryCodesPath}/verify`,
+      accessToken: token.data,
+      body: { code: options.code },
+    });
+    return response.error === null
+      ? this.#session.adoptVerifiedSession(response.data)
+      : failure(response.error);
+  }
+
   /** Lists the user's factors as the kept session knows them, without a network call. */
   async listFactors(): Promise<Result<FactorList>> {
     const session = await this.#session.getSession();
@@ -235,6 +309,8 @@ export class AuthMFAClient<SessionType extends SessionShape> {
     return success(session.data.access_token);
   }
 }
+
+const recoveryCodesPath = '/auth/v1/recovery-codes';
 
 function factorPath(factorId: string): string {
   return `/auth/v1/factors/${encodeURIComponent(factorId)}`;
