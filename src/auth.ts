@@ -49,8 +49,21 @@ export interface Credentials {
   password: string;
 }
 
+/**
+ * Where an email's link leads, for the methods that send one. A mobile application gives a
+ * universal link or an app link: the server refuses its own schemes (`myapp://`) here.
+ */
+export interface EmailRedirectOptions {
+  /**
+   * The page the email's link opens instead of the server's `SITE_URL`, with `type` and `token`
+   * added to its query. Its origin must be allowed (`SITE_URL` or `ADDITIONAL_REDIRECT_URLS`),
+   * and it must be an http or https address, otherwise the request fails with `invalid_redirect`.
+   */
+  redirectTo?: string;
+}
+
 /** Email and password of a new account, with its first `user_metadata`. */
-export interface SignUpCredentials extends Credentials {
+export interface SignUpCredentials extends Credentials, EmailRedirectOptions {
   data?: Metadata;
 }
 
@@ -79,7 +92,7 @@ export type VerifyOtpParams =
   { type: EmailLinkType; token: string } | { type: EmailLinkType; email: string; code: string };
 
 /** The address to send a sign-in link and code to. */
-export interface SignInWithOtpCredentials {
+export interface SignInWithOtpCredentials extends EmailRedirectOptions {
   email: string;
   /** Creates an account without a password for an unknown address; `true` by default. */
   createUser?: boolean;
@@ -197,7 +210,12 @@ export class AuthClient {
     const response = await this.#transport.send({
       method: 'POST',
       path: '/auth/v1/signup',
-      body: { email: credentials.email, password: credentials.password, data: credentials.data },
+      body: {
+        email: credentials.email,
+        password: credentials.password,
+        data: credentials.data,
+        redirect_to: credentials.redirectTo,
+      },
     });
     if (response.error !== null) {
       return failure(response.error);
@@ -227,8 +245,11 @@ export class AuthClient {
    * previous ones. The answer is the same whether or not an email is sent, so it reveals no
    * account.
    */
-  async resend(options: { email: string }): Promise<Result<null>> {
-    return this.#requestEmail('/auth/v1/resend', { email: options.email });
+  async resend(options: { email: string } & EmailRedirectOptions): Promise<Result<null>> {
+    return this.#requestEmail('/auth/v1/resend', {
+      email: options.email,
+      redirect_to: options.redirectTo,
+    });
   }
 
   /**
@@ -236,8 +257,11 @@ export class AuthClient {
    * opens a session in which `updateUser({ password })` sets the new password. The answer is the
    * same whether or not the address has an account.
    */
-  async resetPasswordForEmail(email: string): Promise<Result<null>> {
-    return this.#requestEmail('/auth/v1/recover', { email });
+  async resetPasswordForEmail(
+    email: string,
+    options: EmailRedirectOptions = {},
+  ): Promise<Result<null>> {
+    return this.#requestEmail('/auth/v1/recover', { email, redirect_to: options.redirectTo });
   }
 
   /**
@@ -250,6 +274,7 @@ export class AuthClient {
       email: credentials.email,
       create_user: credentials.createUser,
       data: credentials.data,
+      redirect_to: credentials.redirectTo,
     });
   }
 
@@ -417,9 +442,9 @@ export class AuthClient {
   /**
    * Changes the signed-in account and keeps the session's copy of the user current. The access
    * token carries `user_metadata` as it was when issued: call `refreshSession` for policies to
-   * see new `data`.
+   * see new `data`. `options.redirectTo` is the page the link of an address change opens.
    */
-  async updateUser(update: UserUpdate): Promise<Result<User>> {
+  async updateUser(update: UserUpdate, options: EmailRedirectOptions = {}): Promise<Result<User>> {
     const session = await this.getSession();
     if (session.error !== null) {
       return failure(session.error);
@@ -431,7 +456,12 @@ export class AuthClient {
       method: 'PUT',
       path: '/auth/v1/user',
       accessToken: session.data.access_token,
-      body: { email: update.email, password: update.password, data: update.data },
+      body: {
+        email: update.email,
+        password: update.password,
+        data: update.data,
+        redirect_to: options.redirectTo,
+      },
     });
     if (response.error !== null) {
       return failure(response.error);
