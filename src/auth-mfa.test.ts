@@ -45,7 +45,7 @@ function sessionWith(accessToken: string, factors: unknown[] = []) {
 async function signedInWith(session: unknown, ...answers: FakeAnswer[]) {
   const server = fakeFetch({ status: 200, body: session }, ...answers);
   const client = createClient({
-    url: 'https://demo.baseveo.dev',
+    url: 'https://demo.example.test',
     apiKey: 'public-key',
     fetch: server.fetch,
   });
@@ -91,7 +91,7 @@ describe('enrolling a factor', () => {
 
   it('needs a signed-in user', async () => {
     const client = createClient({
-      url: 'https://demo.baseveo.dev',
+      url: 'https://demo.example.test',
       apiKey: 'public-key',
       fetch: fakeFetch().fetch,
     });
@@ -193,7 +193,7 @@ describe('the assurance level', () => {
 
   it('is null when nobody is signed in', async () => {
     const client = createClient({
-      url: 'https://demo.baseveo.dev',
+      url: 'https://demo.example.test',
       apiKey: 'public-key',
       fetch: fakeFetch().fetch,
     });
@@ -222,7 +222,7 @@ describe('signing in anonymously', () => {
     };
     const server = fakeFetch({ status: 201, body: anonymous });
     const client = createClient({
-      url: 'https://demo.baseveo.dev',
+      url: 'https://demo.example.test',
       apiKey: 'public-key',
       fetch: server.fetch,
     });
@@ -244,7 +244,7 @@ describe('signing in anonymously', () => {
       body: { ...sessionBody('token', 'refresh', nowInSeconds + 900), user: legacyUser },
     });
     const client = createClient({
-      url: 'https://demo.baseveo.dev',
+      url: 'https://demo.example.test',
       apiKey: 'public-key',
       fetch: server.fetch,
     });
@@ -260,7 +260,7 @@ describe('administering factors and anonymous users', () => {
   it('removes the factor of a user', async () => {
     const server = fakeFetch({ status: 204 });
     const client = createClient({
-      url: 'https://demo.baseveo.dev',
+      url: 'https://demo.example.test',
       apiKey: 'service-key',
       fetch: server.fetch,
     });
@@ -274,7 +274,7 @@ describe('administering factors and anonymous users', () => {
   it('lists only anonymous users', async () => {
     const server = fakeFetch({ status: 200, body: { users: [], total: 0 } });
     const client = createClient({
-      url: 'https://demo.baseveo.dev',
+      url: 'https://demo.example.test',
       apiKey: 'service-key',
       fetch: server.fetch,
     });

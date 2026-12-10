@@ -30,7 +30,7 @@ function memoryStorage(
 function clientWith(answers: FakeAnswer[], storage?: SessionStorage) {
   const server = fakeFetch(...answers);
   const client = createClient({
-    url: 'https://demo.baseveo.dev',
+    url: 'https://demo.example.test',
     apiKey: 'public-key',
     fetch: server.fetch,
     ...(storage === undefined ? {} : { storage, storageKey: 'session' }),
@@ -610,7 +610,7 @@ describe('sharing the session between tabs', () => {
     const server = fakeFetch(...answers);
     const [first, second] = [0, 1].map(() =>
       createClient({
-        url: 'https://demo.baseveo.dev',
+        url: 'https://demo.example.test',
         apiKey: 'public-key',
         fetch: server.fetch,
         storage,

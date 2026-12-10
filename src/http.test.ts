@@ -6,7 +6,7 @@ import { fakeFetch } from './test-support/fake-fetch.js';
 describe('Transport', () => {
   it('returns the decoded body of a successful answer', async () => {
     const server = fakeFetch({ status: 200, body: [{ id: 1 }] });
-    const transport = new Transport('https://demo.baseveo.dev', 'public-key', server.fetch);
+    const transport = new Transport('https://demo.example.test', 'public-key', server.fetch);
 
     const result = await transport.send({ method: 'GET', path: '/rest/v1/todos' });
 
@@ -15,7 +15,7 @@ describe('Transport', () => {
 
   it('sends a body as JSON', async () => {
     const server = fakeFetch({ status: 201, body: [] });
-    const transport = new Transport('https://demo.baseveo.dev', 'public-key', server.fetch);
+    const transport = new Transport('https://demo.example.test', 'public-key', server.fetch);
 
     await transport.send({ method: 'POST', path: '/rest/v1/todos', body: { title: 'milk' } });
 
@@ -25,7 +25,7 @@ describe('Transport', () => {
 
   it('returns null for an empty answer', async () => {
     const server = fakeFetch({ status: 204 });
-    const transport = new Transport('https://demo.baseveo.dev', 'public-key', server.fetch);
+    const transport = new Transport('https://demo.example.test', 'public-key', server.fetch);
 
     const result = await transport.send({ method: 'POST', path: '/auth/v1/logout' });
 
@@ -37,7 +37,7 @@ describe('Transport', () => {
       status: 403,
       body: { error: 'permission_denied', message: 'permission denied for table todos' },
     });
-    const transport = new Transport('https://demo.baseveo.dev', 'public-key', server.fetch);
+    const transport = new Transport('https://demo.example.test', 'public-key', server.fetch);
 
     const { error } = await transport.send({ method: 'GET', path: '/rest/v1/todos' });
 
@@ -60,7 +60,7 @@ describe('Transport', () => {
         suggestion: 'title',
       },
     });
-    const transport = new Transport('https://demo.baseveo.dev', 'public-key', server.fetch);
+    const transport = new Transport('https://demo.example.test', 'public-key', server.fetch);
 
     const { error } = await transport.send({ method: 'GET', path: '/rest/v1/todos' });
 
@@ -90,7 +90,7 @@ describe('Transport', () => {
         columns: ['id'],
       },
     });
-    const transport = new Transport('https://demo.baseveo.dev', 'public-key', server.fetch);
+    const transport = new Transport('https://demo.example.test', 'public-key', server.fetch);
 
     const { error } = await transport.send({ method: 'POST', path: '/rest/v1/todos', body: {} });
 
@@ -112,7 +112,7 @@ describe('Transport', () => {
       status: 400,
       body: { error: 'invalid_input', message: 'bad', reason: 7, parameter: 'limit' },
     });
-    const transport = new Transport('https://demo.baseveo.dev', 'public-key', server.fetch);
+    const transport = new Transport('https://demo.example.test', 'public-key', server.fetch);
 
     const { error } = await transport.send({ method: 'GET', path: '/storage/v1/list/a' });
 
@@ -122,7 +122,7 @@ describe('Transport', () => {
 
   it('gives errors without details an empty details object', async () => {
     const server = fakeFetch({ status: 404, body: { error: 'not_found', message: 'gone' } });
-    const transport = new Transport('https://demo.baseveo.dev', 'public-key', server.fetch);
+    const transport = new Transport('https://demo.example.test', 'public-key', server.fetch);
 
     const { error } = await transport.send({ method: 'GET', path: '/rest/v1/todos' });
 
@@ -135,7 +135,7 @@ describe('Transport', () => {
       body: { error: 'internal_error', message: 'internal error' },
       headers: { 'X-Request-Id': 'QJ5W2ZLNOJ2GK43UNFXW4ZDBMV' },
     });
-    const transport = new Transport('https://demo.baseveo.dev', 'public-key', server.fetch);
+    const transport = new Transport('https://demo.example.test', 'public-key', server.fetch);
 
     const { error } = await transport.send({ method: 'GET', path: '/rest/v1/todos' });
 
@@ -148,7 +148,7 @@ describe('Transport', () => {
       body: { error: 'not_found', message: 'object not found' },
       headers: { 'X-Request-Id': 'QJ5W2ZLNOJ2GK43UNFXW4ZDBMV' },
     });
-    const transport = new Transport('https://demo.baseveo.dev', 'public-key', server.fetch);
+    const transport = new Transport('https://demo.example.test', 'public-key', server.fetch);
 
     const { error } = await transport.download({ method: 'GET', path: '/storage/v1/object/a/b' });
 
@@ -157,7 +157,7 @@ describe('Transport', () => {
 
   it('has no request ID when no answer arrived', async () => {
     const server = fakeFetch({ networkError: 'fetch failed' });
-    const transport = new Transport('https://demo.baseveo.dev', 'public-key', server.fetch);
+    const transport = new Transport('https://demo.example.test', 'public-key', server.fetch);
 
     const { error } = await transport.send({ method: 'GET', path: '/rest/v1/todos' });
 
@@ -166,7 +166,7 @@ describe('Transport', () => {
 
   it('reports an error without the usual shape by its status', async () => {
     const server = fakeFetch({ status: 500, body: { unexpected: true } });
-    const transport = new Transport('https://demo.baseveo.dev', 'public-key', server.fetch);
+    const transport = new Transport('https://demo.example.test', 'public-key', server.fetch);
 
     const { error } = await transport.send({ method: 'GET', path: '/rest/v1/todos' });
 
@@ -175,7 +175,7 @@ describe('Transport', () => {
 
   it('reports an unreachable server as a network error instead of throwing', async () => {
     const server = fakeFetch({ networkError: 'fetch failed' });
-    const transport = new Transport('https://demo.baseveo.dev', 'public-key', server.fetch);
+    const transport = new Transport('https://demo.example.test', 'public-key', server.fetch);
 
     const { error } = await transport.send({ method: 'GET', path: '/rest/v1/todos' });
 
@@ -185,7 +185,7 @@ describe('Transport', () => {
   });
 
   it('reports an answer that is not JSON', async () => {
-    const transport = new Transport('https://demo.baseveo.dev', 'public-key', () =>
+    const transport = new Transport('https://demo.example.test', 'public-key', () =>
       Promise.resolve(new Response('<html>Bad gateway</html>', { status: 502 })),
     );
 
