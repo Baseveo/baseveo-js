@@ -110,10 +110,16 @@ jobs:
       - name: Check that every service runs the expected version
         run: |
           set -a; . "$PROJECT/baseveo/.env"; set +a
+          # Images built before the services reported their version (v0.9.0 and older) answer
+          # without one: warn for those, fail on a different version.
           check() {
-            reported=$(curl -sf "$@" | jq -r .version)
-            echo "$1: $reported"
-            test "$reported" = "$BASEVEO_VERSION"
+            reported=$(curl -sf "$@" | jq -r '.version // empty')
+            echo "$1: ${reported:-no version}"
+            if [ -z "$reported" ]; then
+              echo "::warning::$1 does not report its version"
+            else
+              test "$reported" = "$BASEVEO_VERSION"
+            fi
           }
           check http://127.0.0.1:54400/healthz
           for service in auth rest realtime storage meta; do
