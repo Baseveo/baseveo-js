@@ -1,0 +1,157 @@
+# Runs the SDK's integration suite against a Baseveo stack started from published artifacts:
+# the CLI binary of one release and the service images of the same version, never sources.
+# Run by hand before qualifying a release candidate (releasing.md in Baseveo/baseveo-docs),
+# and by release.yml before the SDK is published.
+name: integration
+
+on:
+  workflow_dispatch:
+    inputs:
+      version:
+        description: Baseveo version to test against, such as v1.0.0-rc.1 (empty for the latest release)
+        type: string
+        required: false
+  workflow_call:
+    inputs:
+      version:
+        description: Baseveo version to test against (empty for the latest release)
+        type: string
+        required: false
+    secrets:
+      BASEVEO_CLI_READ_TOKEN:
+        required: false
+    outputs:
+      version:
+        description: The Baseveo version the suite ran against
+        value: ${{ jobs.integration.outputs.version }}
+
+permissions:
+  contents: read
+  packages: read
+
+jobs:
+  integration:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    outputs:
+      version: ${{ steps.cli.outputs.version }}
+    steps:
+      # The test project and the results live outside the checkout, so the SDK's own files
+      # cannot be mistaken for them.
+      - name: Prepare the folders
+        run: |
+          echo "PROJECT=$RUNNER_TEMP/sdk-ci" >> "$GITHUB_ENV"
+          mkdir -p "$RUNNER_TEMP/sdk-ci" "$RUNNER_TEMP/results"
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
+        with:
+          version: 10.33.3
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: 24
+          cache: pnpm
+      - run: pnpm install --frozen-lockfile
+
+      # While the repositories are private, the CLI's releases and the images need access to
+      # other repositories than this one: BASEVEO_CLI_READ_TOKEN reads baseveo-cli's releases,
+      # and each image's package settings grant this repository read access. Once the
+      # repositories and images are public, neither is needed.
+      - name: Download the CLI and check it against SHA256SUMS
+        id: cli
+        env:
+          GH_TOKEN: ${{ secrets.BASEVEO_CLI_READ_TOKEN || github.token }}
+          VERSION: ${{ inputs.version }}
+        run: |
+          if [ -z "$VERSION" ]; then
+            VERSION=$(gh release view --repo Baseveo/baseveo-cli --json tagName --jq .tagName)
+          fi
+          echo "BASEVEO_VERSION=$VERSION" >> "$GITHUB_ENV"
+          echo "version=$VERSION" >> "$GITHUB_OUTPUT"
+          mkdir -p "$RUNNER_TEMP/cli"
+          cd "$RUNNER_TEMP/cli"
+          gh release download "$VERSION" --repo Baseveo/baseveo-cli \
+            --pattern "baseveo_${VERSION}_linux_amd64" --pattern SHA256SUMS
+          sha256sum --check --ignore-missing --strict SHA256SUMS
+          mv "baseveo_${VERSION}_linux_amd64" baseveo
+          chmod +x baseveo
+          echo "$RUNNER_TEMP/cli" >> "$GITHUB_PATH"
+          echo "Baseveo version: \`$VERSION\`" >> "$GITHUB_STEP_SUMMARY"
+
+      - uses: docker/login-action@8aa5831fb8d48d8f76594c7ddde61ae58019f550 # v4.8.0
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+
+      # MFA and anonymous sign-in are off by default: they are turned on here so that their
+      # tests run instead of being skipped. init draws a MFA_ENCRYPTION_KEY, which turns MFA on.
+      - name: Create the project, with anonymous sign-in and the todos table
+        run: |
+          baseveo --workdir "$PROJECT" init --project-id sdk-ci
+          sed -i 's/anonymous_sign_in: false/anonymous_sign_in: true/' "$PROJECT/baseveo/config.yaml"
+          grep -q 'anonymous_sign_in: true' "$PROJECT/baseveo/config.yaml"
+          grep -Eq '^MFA_ENCRYPTION_KEY=.+' "$PROJECT/baseveo/.env"
+          baseveo --workdir "$PROJECT" migration new todos
+          cp .github/integration/todos.sql "$PROJECT"/baseveo/migrations/*_todos.sql
+
+      - name: Start the stack and apply the migrations
+        run: |
+          baseveo --workdir "$PROJECT" start
+          baseveo --workdir "$PROJECT" db push
+
+      - name: Check that every service runs the expected version
+        run: |
+          set -a; . "$PROJECT/baseveo/.env"; set +a
+          check() {
+            reported=$(curl -sf "$@" | jq -r .version)
+            echo "$1: $reported"
+            test "$reported" = "$BASEVEO_VERSION"
+          }
+          check http://127.0.0.1:54400/healthz
+          for service in auth rest realtime storage meta; do
+            check "http://127.0.0.1:54400/$service/v1/healthz" -H "apikey: $ANON_KEY"
+          done
+
+      - name: Run the integration suite
+        run: |
+          set -a; . "$PROJECT/baseveo/.env"; set +a
+          BASEVEO_URL=http://127.0.0.1:54400 \
+          BASEVEO_ANON_KEY="$ANON_KEY" \
+          BASEVEO_SERVICE_ROLE_KEY="$SERVICE_ROLE_KEY" \
+            pnpm test:integration --reporter=default --reporter=json --outputFile.json="$RUNNER_TEMP/results/integration.json"
+
+      # Every feature the suite tests is turned on above, so a skipped test means the stack is
+      # not configured as expected: fail rather than pass with less coverage.
+      - name: List the skipped tests
+        if: ${{ !cancelled() }}
+        run: |
+          results="$RUNNER_TEMP/results/integration.json"
+          test -f "$results" || exit 0
+          jq -r '.testResults[].assertionResults[] | select(.status == "skipped" or .status == "pending" or .status == "todo") | .fullName' \
+            "$results" > "$RUNNER_TEMP/results/skipped.txt"
+          count=$(wc -l < "$RUNNER_TEMP/results/skipped.txt")
+          {
+            echo "### Skipped tests: $count"
+            sed 's/^/- /' "$RUNNER_TEMP/results/skipped.txt"
+          } >> "$GITHUB_STEP_SUMMARY"
+          test "$count" -eq 0
+
+      - name: Collect the stack's logs
+        if: ${{ !cancelled() }}
+        run: |
+          docker compose --project-name baseveo-sdk-ci \
+            --file "$PROJECT/baseveo/.temp/docker-compose.yml" --env-file "$PROJECT/baseveo/.env" logs --no-color --timestamps \
+            > "$RUNNER_TEMP/results/stack.log" 2>&1 || true
+
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        if: ${{ !cancelled() }}
+        with:
+          name: integration-${{ env.BASEVEO_VERSION }}
+          path: ${{ runner.temp }}/results
+          retention-days: 30
+
+      - name: Stop the stack
+        if: ${{ always() }}
+        run: baseveo --workdir "$PROJECT" stop || true
