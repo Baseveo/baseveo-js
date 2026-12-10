@@ -7,7 +7,9 @@ Baseveo's TypeScript client SDK. It only talks to the gateway (`baseveo-gateway`
 - `pnpm test`, `pnpm lint`, `pnpm typecheck`, `pnpm format`
 - `pnpm check`: everything, to run before handing in a change
 - `pnpm test:integration`: against a running stack (`baseveo-infra`), variables in `README.md`
-- CI (`.github/workflows/check.yml`, on every push to `main` and every pull request): `pnpm check`; `pnpm test:integration` does not run there, for lack of a running stack
+- CI (`.github/workflows/check.yml`, on every push to `main` and every pull request): `pnpm check`
+- Integration (`.github/workflows/integration.yml`, by hand or from `release.yml`): `pnpm test:integration` against a stack started by the published CLI of one Baseveo version, with MFA and anonymous sign-in on; a skipped test fails it; logs and results kept as an artifact
+- Release (`.github/workflows/release.yml`, on a `vX.Y.Z` tag that matches `package.json`): checks, integration suite against the latest Baseveo release, `npm publish` with provenance through trusted publishing (OIDC), then the GitHub release; procedure in `README.md`
 - DCO (`.github/workflows/dco.yml`, on every pull request): fails if a commit is not signed off by its own author; rules in `CONTRIBUTING.md` of `Baseveo/.github`
 - Security (`.github/workflows/security.yml`, on every push to `main`, every pull request and every Monday): `pnpm audit --prod`, gitleaks on the whole history and zizmor on the workflows, through the workflow shared in `Baseveo/.github` and pinned to one of its commits; false positives of gitleaks go in `.gitleaksignore`
 
