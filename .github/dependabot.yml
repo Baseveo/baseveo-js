@@ -15,7 +15,7 @@ updates:
       npm-minor-and-patch:
         update-types: [minor, patch]
     commit-message:
-      prefix: "chore(deps)"
+      prefix: 'chore(deps)'
   # actions and reusable workflows, pinned by SHA (decision 0027)
   - package-ecosystem: github-actions
     directory: /
@@ -28,4 +28,4 @@ updates:
       github-actions-minor-and-patch:
         update-types: [minor, patch]
     commit-message:
-      prefix: "chore(deps)"
+      prefix: 'chore(deps)'
