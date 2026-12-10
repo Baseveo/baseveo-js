@@ -14,6 +14,7 @@ export {
   type AuthListener,
   type Credentials,
   type EmailLinkType,
+  type EmailRedirectOptions,
   type OAuthRedirect,
   type Session,
   type SessionStorage,

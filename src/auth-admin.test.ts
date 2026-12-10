@@ -92,6 +92,46 @@ describe('administering accounts', () => {
     expect(server.sent[0]?.body).toEqual({ email: 'bob@example.com', data: { team: 'ops' } });
   });
 
+  it('sends the page the invitation link opens', async () => {
+    const { client, server } = adminWith({
+      status: 201,
+      body: userBody({ email: 'bob@example.com' }),
+    });
+
+    await client.auth.admin.inviteUserByEmail('bob@example.com', {
+      redirectTo: 'https://app.example/join',
+    });
+
+    expect(server.sent[0]?.body).toEqual({
+      email: 'bob@example.com',
+      redirect_to: 'https://app.example/join',
+    });
+  });
+
+  it('sends the page a generated link opens', async () => {
+    const { client, server } = adminWith({
+      status: 200,
+      body: {
+        action_link: 'https://app.example/reset?token=abc&type=recovery',
+        email_otp: '123456',
+        verification_type: 'recovery',
+        user: userBody(),
+      },
+    });
+
+    await client.auth.admin.generateLink({
+      type: 'recovery',
+      email: 'alice@example.com',
+      redirectTo: 'https://app.example/reset',
+    });
+
+    expect(server.sent[0]?.body).toEqual({
+      type: 'recovery',
+      email: 'alice@example.com',
+      redirect_to: 'https://app.example/reset',
+    });
+  });
+
   it("sends the API key even when a user is signed in, since the user's role would be refused", async () => {
     const { client, server } = adminWith(
       { status: 200, body: sessionBody('alice-token', 'alice-refresh', Date.now() / 1000 + 900) },

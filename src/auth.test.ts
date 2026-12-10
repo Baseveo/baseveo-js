@@ -1,7 +1,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 import type { AuthEvent, SessionStorage } from './auth.js';
-import { createClient } from './client.js';
+import { createClient, type BaseveoClient } from './client.js';
 import { fakeFetch, sessionBody, userBody, type FakeAnswer } from './test-support/fake-fetch.js';
 
 const now = new Date('2026-12-04T10:00:00Z');
@@ -78,6 +78,17 @@ describe('signing in', () => {
     await client.auth.signUp({ ...credentials, data: { name: 'Alice' } });
 
     expect(server.sent[0]?.body).toEqual({ ...credentials, data: { name: 'Alice' } });
+  });
+
+  it('sends the page the confirmation link opens', async () => {
+    const { client, server } = clientWith([{ status: 202, body: { confirmation_sent: true } }]);
+
+    await client.auth.signUp({ ...credentials, redirectTo: 'https://app.example/welcome' });
+
+    expect(server.sent[0]?.body).toEqual({
+      ...credentials,
+      redirect_to: 'https://app.example/welcome',
+    });
   });
 
   it('returns the refusal of a wrong password and stays signed out', async () => {
@@ -194,6 +205,64 @@ describe('email links and codes', () => {
     await client.auth.signInWithOtp({ email: 'alice@example.com', data: { name: 'Alice' } });
 
     expect(server.sent[0]?.body).toEqual({ email: 'alice@example.com', data: { name: 'Alice' } });
+  });
+
+  it.each([
+    {
+      name: 'resend',
+      call: (client: BaseveoClient) =>
+        client.auth.resend({ email: 'alice@example.com', redirectTo: 'https://app.example/a' }),
+      path: '/auth/v1/resend',
+    },
+    {
+      name: 'resetPasswordForEmail',
+      call: (client: BaseveoClient) =>
+        client.auth.resetPasswordForEmail('alice@example.com', {
+          redirectTo: 'https://app.example/a',
+        }),
+      path: '/auth/v1/recover',
+    },
+    {
+      name: 'signInWithOtp',
+      call: (client: BaseveoClient) =>
+        client.auth.signInWithOtp({
+          email: 'alice@example.com',
+          redirectTo: 'https://app.example/a',
+        }),
+      path: '/auth/v1/otp',
+    },
+  ])('sends the page the link of $name opens', async ({ call, path }) => {
+    const { client, server } = clientWith([{ status: 202 }]);
+
+    const { error } = await call(client);
+
+    expect(error).toBeNull();
+    expect(server.sent[0]?.url.pathname).toBe(path);
+    expect(server.sent[0]?.body).toEqual({
+      email: 'alice@example.com',
+      redirect_to: 'https://app.example/a',
+    });
+  });
+
+  it('returns the refusal of a redirect the server does not allow', async () => {
+    const { client } = clientWith([
+      {
+        status: 400,
+        body: {
+          error: 'invalid_redirect',
+          reason: 'redirect_not_web',
+          message: 'email links only open http or https addresses',
+          parameter: 'redirect_to',
+        },
+      },
+    ]);
+
+    const { error } = await client.auth.resetPasswordForEmail('alice@example.com', {
+      redirectTo: 'myapp://reset',
+    });
+
+    expect(error?.code).toBe('invalid_redirect');
+    expect(error?.details.reason).toBe('redirect_not_web');
   });
 
   it('returns the refusal of a server that sends no email', async () => {
@@ -397,6 +466,24 @@ describe('updating the user', () => {
     expect(server.sent[1]?.body).toEqual({
       email: 'alice@new.example.com',
       data: { name: 'Alice' },
+    });
+  });
+
+  it('sends the page the link of an address change opens', async () => {
+    const { client, server } = clientWith([
+      { status: 200, body: freshSession },
+      { status: 200, body: updated },
+    ]);
+    await client.auth.signInWithPassword(credentials);
+
+    await client.auth.updateUser(
+      { email: 'alice@new.example.com' },
+      { redirectTo: 'https://app.example/settings' },
+    );
+
+    expect(server.sent[1]?.body).toEqual({
+      email: 'alice@new.example.com',
+      redirect_to: 'https://app.example/settings',
     });
   });
 

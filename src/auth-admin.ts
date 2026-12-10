@@ -5,6 +5,7 @@
  */
 import { z } from 'zod';
 
+import type { EmailRedirectOptions } from './auth.js';
 import { userSchema, type Metadata, type User } from './auth-user.js';
 import { failure, parseWith, success, type Request, type Result, type Transport } from './http.js';
 
@@ -53,12 +54,14 @@ export interface AdminUserUpdate {
   banDuration?: string;
 }
 
-/** What `generateLink` creates. */
-export type GenerateLinkParameters =
-  | { type: 'signup'; email: string; password: string; data?: Metadata }
-  | { type: 'invite'; email: string; data?: Metadata }
-  | { type: 'magiclink' | 'recovery'; email: string }
-  | { type: 'email_change'; email: string; newEmail: string };
+/** What `generateLink` creates; `redirectTo` is the page the link opens, as for the emails. */
+export type GenerateLinkParameters = EmailRedirectOptions &
+  (
+    | { type: 'signup'; email: string; password: string; data?: Metadata }
+    | { type: 'invite'; email: string; data?: Metadata }
+    | { type: 'magiclink' | 'recovery'; email: string }
+    | { type: 'email_change'; email: string; newEmail: string }
+  );
 
 /** Manages every account of the project. Needs a client created with the service role key. */
 export class AuthAdminClient {
@@ -149,6 +152,7 @@ export class AuthAdminClient {
         password: 'password' in parameters ? parameters.password : undefined,
         new_email: 'newEmail' in parameters ? parameters.newEmail : undefined,
         data: 'data' in parameters ? parameters.data : undefined,
+        redirect_to: parameters.redirectTo,
       },
     });
   }
@@ -156,12 +160,16 @@ export class AuthAdminClient {
   /**
    * Creates an account without a password and emails it an invitation link, which confirms the
    * address and signs the user in; the user then picks a password with `updateUser`.
+   * `redirectTo` is the page the link opens.
    */
-  async inviteUserByEmail(email: string, options: { data?: Metadata } = {}): Promise<Result<User>> {
+  async inviteUserByEmail(
+    email: string,
+    options: { data?: Metadata } & EmailRedirectOptions = {},
+  ): Promise<Result<User>> {
     return this.#send(userSchema, {
       method: 'POST',
       path: '/auth/v1/invite',
-      body: { email, data: options.data },
+      body: { email, data: options.data, redirect_to: options.redirectTo },
     });
   }
 
