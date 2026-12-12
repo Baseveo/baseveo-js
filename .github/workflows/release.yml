@@ -1,6 +1,6 @@
 # Runs when a version tag (v1.2.3, v1.2.3-rc.1) is pushed: runs the checks and the integration
 # suite against the latest Baseveo release, publishes the package to npm with provenance, then
-# creates the GitHub release. The SDK has its own version (decision 0027): the tag must match
+# creates the GitHub release. The SDK has its own version: the tag must match
 # the version in package.json.
 name: release
 

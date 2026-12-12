@@ -1,6 +1,6 @@
 /**
  * Second factors of the signed-in user: TOTP enrolment, challenges, verification, recovery codes
- * and the assurance level of the session (decision 0023).
+ * and the assurance level of the session.
  * @module
  */
 import { z } from 'zod';
@@ -286,7 +286,7 @@ export class AuthMFAClient<SessionType extends SessionShape> {
         new BaseveoError(401, 'invalid_token', 'the access token of the session cannot be read'),
       );
     }
-    // Tokens issued before decision 0023 carry no aal: they count as aal1.
+    // Tokens issued before second factors existed carry no aal: they count as aal1.
     const currentLevel = claims.aal ?? 'aal1';
     const hasVerifiedFactor = session.data.user.factors.some(
       (factor) => factor.status === 'verified',

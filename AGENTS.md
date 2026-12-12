@@ -15,7 +15,7 @@ Baseveo's TypeScript client SDK. It only talks to the gateway (`baseveo-gateway`
 
 ## Structure
 
-- `src/http.ts`: transport (`apikey` and `Authorization` headers, JSON or file body, JSON or Blob response), `BaseveoError` and its `details` (decision 0016), `Result` type
+- `src/http.ts`: transport (`apikey` and `Authorization` headers, JSON or file body, JSON or Blob response), `BaseveoError` and its `details`, `Result` type
 - `src/auth.ts`: session, token refresh, storage
 - `src/rest.ts`: `QueryBuilder`, which writes `baseveo-rest`'s query syntax
 - `src/storage.ts`: buckets and files; paths are escaped segment by segment and `.` or `..` refused, which the URL parser would resolve

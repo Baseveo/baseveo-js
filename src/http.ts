@@ -6,8 +6,7 @@
 import { z } from 'zod';
 
 /**
- * What the server says about an error beyond its code and message (decision 0016 of
- * baseveo-docs). Every field is present only when the server sent it; the services' READMEs list
+ * What the server says about an error beyond its code and message. Every field is present only when the server sent it; the services' READMEs list
  * which reasons each one gives.
  */
 export interface ErrorDetails {

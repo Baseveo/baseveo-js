@@ -1,5 +1,5 @@
 /**
- * Channels of `baseveo-realtime` (decision 0020): broadcasts between the clients of a channel,
+ * Channels of `baseveo-realtime`: broadcasts between the clients of a channel,
  * and the presence each client shares while it stays. A private channel is opened by the row
  * level security policies of `realtime.messages`.
  * @module
