@@ -6,6 +6,7 @@
  */
 import { createHmac, randomUUID } from 'node:crypto';
 
+import { chromium } from 'playwright-core';
 import { beforeAll, describe, expect, it, vi } from 'vitest';
 import { z } from 'zod';
 
@@ -33,13 +34,70 @@ const password = 'correct horse battery';
 const todo = z.object({ id: z.number(), owner: z.string(), title: z.string() });
 
 async function signedUpClient(): Promise<BaseveoClient> {
-  const client = createClient({ url, apiKey: anonKey });
+  const client = realtimeClient(anonKey);
   const { error } = await client.auth.signUp({
     email: `${randomUUID()}@integration.test`,
     password,
   });
   expect(error).toBeNull();
   return client;
+}
+
+// Only the disposable source stack includes Studio and publishes todos to Realtime.
+const studio = process.env.BASEVEO_STUDIO_URL;
+if (studio) {
+  it('delivers private inserts to their owners and shows both rows in Studio', async () => {
+    const alice = await signedUpClient();
+    const bob = await signedUpClient();
+    const first = randomUUID();
+    const second = randomUUID();
+    const seen: string[] = [];
+    const statuses: string[] = [];
+    const browser = await chromium.launch({ channel: 'chrome' });
+    try {
+      bob.realtime.subscribe(
+        { table: 'todos', event: 'INSERT' },
+        {
+          onStatus: ({ status }) => statuses.push(status),
+          onChange: ({ record }) => {
+            if (record) seen.push(record.title);
+          },
+        },
+        todo,
+      );
+      await vi.waitFor(
+        () => {
+          expect(statuses).toEqual(['subscribed']);
+        },
+        { timeout: 5000 },
+      );
+
+      // Bob's own insert follows Alice's in the WAL. Wait for it before checking
+      // isolation so a slow or disconnected subscriber cannot pass the test.
+      expect((await alice.from('todos').insert({ title: first })).error).toBeNull();
+      expect((await bob.from('todos').insert({ title: second })).error).toBeNull();
+      await vi.waitFor(
+        () => {
+          expect(seen).toEqual([second]);
+        },
+        { timeout: 5000 },
+      );
+      expect(statuses).toEqual(['subscribed']);
+
+      const page = await browser.newPage();
+      const catalog = page.waitForResponse(
+        (response) =>
+          response.url() === studio + '/api/meta/v1/schemas/public/tables' && response.ok(),
+      );
+      await Promise.all([catalog, page.goto(studio + '/tables/public/todos')]);
+      for (const title of [first, second]) {
+        await page.getByText(title, { exact: true }).waitFor({ state: 'visible' });
+      }
+    } finally {
+      bob.realtime.disconnect();
+      await browser.close();
+    }
+  }, 45000);
 }
 
 describe('the SDK against a running stack', () => {
