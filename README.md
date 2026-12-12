@@ -401,7 +401,7 @@ pnpm install && pnpm check
 
 Runs Prettier, ESLint, the type check, the unit tests (Vitest, without network) then the build.
 
-Integration tests against the `baseveo-infra` stack running locally. They require the `todos` table from `baseveo-rest/README.md` (`SELECT`, `INSERT`, `UPDATE`, `DELETE` privileges for `authenticated`), create two accounts on each run, a bucket they delete at the end, and join channels with random names. The second factor and anonymous sign-in tests are skipped if the stack does not have `MFA_ENCRYPTION_KEY` and `ANONYMOUS_SIGN_IN_ENABLED=true`:
+Integration tests against the `baseveo-infra` stack running locally. They require the `todos` table from `baseveo-rest/README.md` (`SELECT`, `INSERT`, `UPDATE`, `DELETE` privileges for `authenticated`), create test accounts on each run, a bucket they delete at the end, and join channels with random names. The second factor and anonymous sign-in tests are skipped if the stack does not have `MFA_ENCRYPTION_KEY` and `ANONYMOUS_SIGN_IN_ENABLED=true`:
 
 ```bash
 set -a; . ../baseveo-infra/compose/.env; set +a
@@ -409,6 +409,14 @@ BASEVEO_URL=http://localhost:8000 BASEVEO_ANON_KEY="$ANON_KEY" BASEVEO_SERVICE_R
 ```
 
 The `integration` workflow runs the same suite in CI against published artifacts only: the CLI of one Baseveo release, checked against its `SHA256SUMS`, starts the images of that version with second factors and anonymous sign-in turned on, and creates the `todos` table with a migration (`.github/integration/todos.sql`). A skipped test fails the run, since every feature is turned on. The stack's logs and the test results are kept as the run's artifact for 30 days. It runs before every SDK release and is started by hand for a Baseveo release candidate (Actions, integration, Run workflow, with the version such as `v1.0.0-rc.1`).
+
+### End-to-end tests from source
+
+Run `pnpm test:e2e` in this checkout after `pnpm install`. The parent directory must also contain `baseveo-cli`, `baseveo-studio`, and the six service repositories (gateway, auth, rest, realtime, storage and meta). To use another source directory, run `pnpm test:e2e /path/to/sources`. Install Go as specified in the CLI's `go.mod`, Docker with Compose, OpenSSL and Google Chrome. Leave loopback ports 54400–54402 free.
+
+The script builds the CLI and starts a disposable project with `start --source`. It applies the todos migration, adds the table to the Realtime publication and runs the integration suite with MFA and anonymous sign-in enabled. Skipped tests fail the run. An additional test checks that Bob receives only his own insert over WebSocket, then opens Studio in headless Chrome with Playwright, checks the Meta catalog request and reads both users' rows in the table editor. On exit the script removes the project's containers, volumes, local images and temporary files.
+
+The `e2e` workflow tests the SDK checkout against the other repositories' `main` revisions on SDK pushes to `main`, same-repository pull requests (except Dependabot), nightly at 03:37 UTC and on manual runs. The same workflow runs on internal pull requests in each of the other eight repositories, using the proposed merge for the caller. The job summary records the source revisions. See [the shared workflow instructions](https://github.com/Baseveo/.github#readme) for private repository access and rotation of `BASEVEO_SOURCE_READ_TOKEN`. The release workflow continues to test published artifacts separately.
 
 ## Releasing
 
