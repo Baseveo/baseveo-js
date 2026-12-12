@@ -197,8 +197,8 @@ await baseveo.from('todos').delete().eq('id', 4);
 
 Filters:
 
-- comparison: `eq`, `neq`, `gt`, `gte`, `lt`, `lte`, `isDistinct`, `is` (`null`, `true`, `false`, `'unknown'`), `in`;
-- text: `like`, `ilike` (`%` or `*` as wildcard), `likeAnyOf`, `likeAllOf`, `ilikeAnyOf`, `ilikeAllOf`, `regexMatch`, `regexIMatch`;
+- comparison: `eq`, `neq`, `gt`, `gte`, `lt`, `lte`, `isDistinct`, `is` (`null`, `true`, `false`, `'unknown'`), `in` (a value cannot contain a double quote);
+- text: `like`, `ilike` (`%` or `*` as wildcard, with no way yet to search for a literal `*`), `likeAnyOf`, `likeAllOf`, `ilikeAnyOf`, `ilikeAllOf`, `regexMatch`, `regexIMatch`;
 - arrays, ranges and `jsonb`: `contains`, `containedBy`, `overlaps` (an array becomes a Postgres array, an object a JSON document), `rangeGt`, `rangeGte`, `rangeLt`, `rangeLte`, `rangeAdjacent`;
 - full text: `textSearch(column, query, { type: 'plain' | 'phrase' | 'websearch', config: 'english' })`;
 - `not(column, operator, value)`, and `filter(column, operator, value)` to write a filter as the service reads it (`filter('tags', 'not.cs', '{urgent}')`).
@@ -416,11 +416,9 @@ The `integration` workflow runs the same suite in CI against published artifacts
 2. Tag the merge commit: `git tag -a v1.2.0 -m v1.2.0 && git push origin v1.2.0`.
 3. `release.yml` checks that the tag matches `package.json`, runs `pnpm check` and the integration suite against the latest Baseveo release, publishes to npm, then creates the GitHub release. A published version never changes: if something is wrong, release the next one.
 
-## Not done yet
+## Planned work
 
-- Multipart uploads and progress tracking for large files.
-- Live session sync between tabs: a tab learns of a sign-in, refresh or sign-out in another tab only at its own next refresh, not when it happens.
-- An `in` list value cannot contain a double quote, and `like` cannot search for a literal `*`: the service's syntax has no escaping.
+What is planned, and the known gaps, are described in the [issues of this repository](https://github.com/Baseveo/baseveo-js/issues). This README describes only what exists.
 
 ## License
 
