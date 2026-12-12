@@ -351,6 +351,29 @@ A single WebSocket connection, opened on the first subscription and closed after
 
 The table must be in the `baseveo_realtime` publication (see `baseveo-realtime/README.md`).
 
+### Outside a browser
+
+On a server (Node.js, Deno, Bun), realtime needs an `openSocket` that sets the headers it is given: they carry the API key. A browser's `WebSocket` cannot set headers, so there the key goes in the URL, which is fine for the anon key, the only one a browser should hold. Outside a browser the key may be the `service_role` key, and URLs end up in the access logs of proxies and CDNs, so the SDK never puts it there: without `openSocket`, subscriptions fail with `websocket_headers_required` and channels close with it, before any connection is made. With the [`ws`](https://github.com/websockets/ws) package:
+
+```ts
+import WebSocket from 'ws';
+import { createClient, type OpenSocket } from '@baseveo/baseveo-js';
+
+const openSocket: OpenSocket = (url, handlers, headers) => {
+  const socket = new WebSocket(url, { headers });
+  socket.on('open', () => handlers.open());
+  socket.on('message', (data, isBinary) => {
+    if (!isBinary) handlers.message(data.toString());
+  });
+  socket.on('close', () => handlers.close());
+  return { send: (data) => socket.send(data), close: () => socket.close() };
+};
+
+const baseveo = createClient({ url, apiKey: serviceRoleKey, openSocket });
+```
+
+The gateway refuses the `service_role` key in the URL anyway, with `key_not_allowed_in_query`.
+
 ### Channels: broadcast and presence
 
 ```ts

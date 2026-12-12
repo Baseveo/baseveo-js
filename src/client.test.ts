@@ -1,4 +1,4 @@
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
 import { ZodError } from 'zod';
 
 import { createClient } from './client.js';
@@ -88,5 +88,23 @@ describe('table requests', () => {
       '/auth/v1/token',
       '/auth/v1/token',
     ]);
+  });
+});
+
+describe('realtime', () => {
+  it('gives the API key to openSocket as the apikey header', () => {
+    const headers: Record<string, string>[] = [];
+    const client = createClient({
+      url: 'https://demo.example.test',
+      apiKey: 'service-role-key',
+      openSocket: (_url, _handlers, socketHeaders) => {
+        headers.push(socketHeaders);
+        return { send: vi.fn(), close: vi.fn() };
+      },
+    });
+
+    client.realtime.subscribe({ table: 'notes' }, { onChange: vi.fn() });
+
+    expect(headers).toEqual([{ apikey: 'service-role-key' }]);
   });
 });

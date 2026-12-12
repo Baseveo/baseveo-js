@@ -8,7 +8,7 @@ import { z } from 'zod';
 import { AuthClient, type SessionStorage } from './auth.js';
 import { failure, Transport, type Fetch, type Request, type Result } from './http.js';
 import { anyRowSchema, FilterBuilder, QueryBuilder, type Send, type SendRows } from './rest.js';
-import { openWebSocket, RealtimeClient, type OpenSocket } from './realtime.js';
+import { RealtimeClient, type OpenSocket } from './realtime.js';
 import {
   callFunction,
   type CallOptions,
@@ -36,7 +36,11 @@ export interface ClientOptions {
   storageKey?: string;
   /** `fetch` to use; the global one by default. */
   fetch?: Fetch;
-  /** Opens the realtime WebSocket; the global `WebSocket` by default. */
+  /**
+   * Opens the realtime WebSocket with the headers it is given, which carry the API key. Required
+   * outside a browser, since the key may then be the service_role key, which must never be sent
+   * in a URL. Without it, in a browser, the global `WebSocket` takes the key in the URL.
+   */
   openSocket?: OpenSocket;
 }
 
@@ -191,7 +195,7 @@ export function createClient(options: ClientOptions): BaseveoClient {
     ...defaultSchema,
     schema: schemaClient,
     storage: new StorageClient(url, sendAsCaller, downloadAsCaller),
-    realtime: new RealtimeClient(url, settings.apiKey, auth, options.openSocket ?? openWebSocket),
+    realtime: new RealtimeClient(url, settings.apiKey, auth, options.openSocket),
   };
 }
 

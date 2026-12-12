@@ -17,6 +17,8 @@ import {
 interface FakeServer {
   openSocket: OpenSocket;
   urls: string[];
+  /** Headers each socket was asked to set on its handshake. */
+  headers: Record<string, string>[];
   /** Messages sent on every socket, decoded. */
   sent: unknown[];
   closedByClient: number;
@@ -29,10 +31,12 @@ function fakeServer(): FakeServer {
   const handlers: SocketHandlers[] = [];
   const server: FakeServer = {
     urls: [],
+    headers: [],
     sent: [],
     closedByClient: 0,
-    openSocket: (url, socketHandlers) => {
+    openSocket: (url, socketHandlers, headers) => {
       server.urls.push(url);
+      server.headers.push(headers);
       handlers.push(socketHandlers);
       return {
         send: (data) => {
@@ -92,14 +96,32 @@ beforeEach(() => {
 
 afterEach(() => {
   vi.useRealTimers();
+  vi.unstubAllGlobals();
 });
 
+/** Stands in for the runtime's WebSocket and records how it was constructed. */
+function fakeGlobalWebSocket(): { constructions: unknown[][] } {
+  const record = { constructions: [] as unknown[][] };
+  vi.stubGlobal(
+    'WebSocket',
+    class {
+      constructor(...constructorArguments: unknown[]) {
+        record.constructions.push(constructorArguments);
+      }
+      addEventListener(): void {}
+      send(): void {}
+      close(): void {}
+    },
+  );
+  return record;
+}
+
 describe('subscribe', () => {
-  it('opens one socket with the API key in the query', () => {
+  it('opens one socket with the API key in the header, never in the URL, when given a socket', () => {
     const server = fakeServer();
     const realtime = new RealtimeClient(
       url,
-      'public key',
+      'secret key',
       fakeAuth(success(undefined)),
       server.openSocket,
     );
@@ -107,9 +129,95 @@ describe('subscribe', () => {
     realtime.subscribe({ table: 'notes' }, { onChange: vi.fn() });
     realtime.subscribe({ table: 'tasks' }, { onChange: vi.fn() });
 
-    expect(server.urls).toEqual([
-      'wss://demo.example.test/realtime/v1/websocket?apikey=public%20key',
+    expect(server.urls).toEqual(['wss://demo.example.test/realtime/v1/websocket']);
+    expect(server.headers).toEqual([{ apikey: 'secret key' }]);
+  });
+
+  it('puts the API key in the query of the browser WebSocket, which cannot set headers', () => {
+    const webSocket = fakeGlobalWebSocket();
+    const realtime = new RealtimeClient(
+      url,
+      'public key',
+      fakeAuth(success(undefined)),
+      undefined,
+      true,
+    );
+
+    realtime.subscribe({ table: 'notes' }, { onChange: vi.fn() });
+
+    expect(webSocket.constructions).toEqual([
+      ['wss://demo.example.test/realtime/v1/websocket?apikey=public%20key'],
     ]);
+  });
+
+  it('fails without opening a socket outside a browser when no socket that sets headers is given', async () => {
+    const webSocket = fakeGlobalWebSocket();
+    const onStatus = vi.fn<(status: SubscriptionStatus) => void>();
+    const realtime = new RealtimeClient(
+      url,
+      'service role key',
+      fakeAuth(success(undefined)),
+      undefined,
+      false,
+    );
+
+    realtime.subscribe({ table: 'notes' }, { onChange: vi.fn(), onStatus });
+    await vi.waitFor(() => {
+      expect(onStatus).toHaveBeenCalled();
+    });
+
+    const status = onStatus.mock.lastCall?.[0];
+    expect(status).toMatchObject({
+      status: 'error',
+      error: { code: 'websocket_headers_required' },
+    });
+    expect(status?.status === 'error' && status.error.message).toContain('openSocket');
+    expect(webSocket.constructions).toEqual([]);
+  });
+
+  it('recognises a browser page by its document', () => {
+    const webSocket = fakeGlobalWebSocket();
+    vi.stubGlobal('document', {});
+    const realtime = new RealtimeClient(url, 'public key', fakeAuth(success(undefined)));
+
+    realtime.subscribe({ table: 'notes' }, { onChange: vi.fn() });
+
+    expect(webSocket.constructions).toHaveLength(1);
+  });
+
+  it('treats a runtime without document or worker scope as a server', async () => {
+    const webSocket = fakeGlobalWebSocket();
+    const onStatus = vi.fn<(status: SubscriptionStatus) => void>();
+    const realtime = new RealtimeClient(url, 'public key', fakeAuth(success(undefined)));
+
+    realtime.subscribe({ table: 'notes' }, { onChange: vi.fn(), onStatus });
+    await vi.waitFor(() => {
+      expect(onStatus).toHaveBeenCalled();
+    });
+
+    expect(webSocket.constructions).toEqual([]);
+  });
+
+  it('closes a channel outside a browser when no socket that sets headers is given', async () => {
+    fakeGlobalWebSocket();
+    const onStatus = vi.fn<(status: ChannelStatus) => void>();
+    const realtime = new RealtimeClient(
+      url,
+      'service role key',
+      fakeAuth(success(undefined)),
+      undefined,
+      false,
+    );
+
+    realtime.channel('room:1').subscribe(onStatus);
+    await vi.waitFor(() => {
+      expect(onStatus).toHaveBeenCalled();
+    });
+
+    expect(onStatus.mock.lastCall?.[0]).toMatchObject({
+      status: 'closed',
+      error: { code: 'websocket_headers_required' },
+    });
   });
 
   it('sends the user token before the subscriptions', async () => {

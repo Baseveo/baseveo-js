@@ -16,6 +16,7 @@ import {
   type ChannelStatus,
   type RealtimeChannel,
 } from './index.js';
+import { openNodeSocket } from './test-support/node-socket.js';
 
 function requiredVariable(name: string): string {
   const value = process.env[name];
@@ -360,11 +361,19 @@ function firstStatus(channel: RealtimeChannel): Promise<ChannelStatus> {
   });
 }
 
+/**
+ * A client whose realtime connection sends the API key in a header: outside a browser, the SDK
+ * refuses to put it in the URL.
+ */
+function realtimeClient(apiKey: string): BaseveoClient {
+  return createClient({ url, apiKey, openSocket: openNodeSocket });
+}
+
 describe('channels against a running stack', () => {
   it('relays broadcasts and presence between two clients', async () => {
     const topic = `room:${randomUUID()}`;
-    const first = createClient({ url, apiKey: anonKey });
-    const second = createClient({ url, apiKey: anonKey });
+    const first = realtimeClient(anonKey);
+    const second = realtimeClient(anonKey);
     const received: BroadcastMessage[] = [];
     const sender = first.realtime.channel(topic, { ack: true, presenceKey: 'first' });
     const receiver = second.realtime
@@ -388,8 +397,8 @@ describe('channels against a running stack', () => {
 
   it('keeps a private channel without a policy closed, except to service_role', async () => {
     const topic = `private:${randomUUID()}`;
-    const anonymous = createClient({ url, apiKey: anonKey });
-    const service = createClient({ url, apiKey: serviceRoleKey });
+    const anonymous = realtimeClient(anonKey);
+    const service = realtimeClient(serviceRoleKey);
 
     const refused = await firstStatus(anonymous.realtime.channel(topic, { private: true }));
     const accepted = await firstStatus(service.realtime.channel(topic, { private: true }));

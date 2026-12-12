@@ -78,8 +78,16 @@ export interface RealtimeSocket {
   close(): void;
 }
 
-/** Opens a socket to `url`; the global `WebSocket` by default. */
-export type OpenSocket = (url: string, handlers: SocketHandlers) => RealtimeSocket;
+/**
+ * Opens a socket to `url` and sets `headers` on its handshake. They carry the API key, which is
+ * then left out of the URL. Needed outside a browser, for example with the `ws`
+ * package; in a browser, the global `WebSocket` is used by default.
+ */
+export type OpenSocket = (
+  url: string,
+  handlers: SocketHandlers,
+  headers: Record<string, string>,
+) => RealtimeSocket;
 
 const firstRetryMilliseconds = 1_000;
 const longestRetryMilliseconds = 30_000;
@@ -118,9 +126,9 @@ interface Active {
 
 /** Opens a WebSocket on the first subscription or channel and closes it after the last one. */
 export class RealtimeClient {
-  readonly #url: string;
   readonly #auth: TokenSource;
-  readonly #openSocket: OpenSocket;
+  /** Opens a socket that carries the API key, or undefined when none can carry it safely. */
+  readonly #openKeyedSocket: ((handlers: SocketHandlers) => RealtimeSocket) | undefined;
   readonly #subscriptions = new Map<string, Active>();
   readonly #channels = new Map<string, ChannelHandle>();
   readonly #channelLink: ChannelLink = {
@@ -155,11 +163,29 @@ export class RealtimeClient {
   /** Whether the token went out on the open socket, so joins come after it. */
   #signedIn = false;
 
-  constructor(url: string, apiKey: string, auth: TokenSource, openSocket: OpenSocket) {
-    // Browsers cannot set headers on a WebSocket handshake: the key goes in the query.
-    this.#url = `${url.replace(/^http/, 'ws')}/realtime/v1/websocket?apikey=${encodeURIComponent(apiKey)}`;
+  /**
+   * @param openSocket Opens a socket that sets headers; without it, the global `WebSocket`, in a
+   *   browser only.
+   * @param inBrowser Whether the client runs in a browser, where only the anon key may be.
+   */
+  constructor(
+    url: string,
+    apiKey: string,
+    auth: TokenSource,
+    openSocket?: OpenSocket,
+    inBrowser: boolean = runsInBrowser(),
+  ) {
     this.#auth = auth;
-    this.#openSocket = openSocket;
+    const socketURL = `${url.replace(/^http/, 'ws')}/realtime/v1/websocket`;
+    // Proxy and CDN logs record URLs, and the two keys are opaque strings the client cannot tell
+    // apart. So the key goes in a header whenever the socket can set one. Only the browser's
+    // WebSocket cannot, and a browser only ever holds the public anon key.
+    if (openSocket !== undefined) {
+      this.#openKeyedSocket = (handlers) => openSocket(socketURL, handlers, { apikey: apiKey });
+    } else if (inBrowser) {
+      const keyedURL = `${socketURL}?apikey=${encodeURIComponent(apiKey)}`;
+      this.#openKeyedSocket = (handlers) => openWebSocket(keyedURL, handlers);
+    }
   }
 
   /** Listens to the changes of a table. Rows are plain objects unless a zod schema is given. */
@@ -256,8 +282,23 @@ export class RealtimeClient {
   #connect(): void {
     clearTimeout(this.#retryTimer);
     this.#retryTimer = undefined;
+    const openKeyedSocket = this.#openKeyedSocket;
+    if (openKeyedSocket === undefined) {
+      // Later, so that a subscription or channel made in the same task fails too, and none
+      // reports its status before subscribe has returned.
+      queueMicrotask(() => {
+        this.#failAll(
+          new BaseveoError(
+            0,
+            'websocket_headers_required',
+            'outside a browser, the API key may be the service_role key, which must not travel in the URL: pass createClient an openSocket that sets the apikey header, for example with the ws package',
+          ),
+        );
+      });
+      return;
+    }
     this.#stopFollowingAuth ??= this.#auth.onAuthStateChange(() => void this.#sendToken());
-    const socket = this.#openSocket(this.#url, {
+    const socket = openKeyedSocket({
       open: () => void this.#start(socket),
       message: (data) => {
         this.#receive(data);
@@ -299,20 +340,25 @@ export class RealtimeClient {
   async #sendToken(): Promise<boolean> {
     const token = await this.#auth.accessToken();
     if (token.error !== null) {
-      for (const active of this.#subscriptions.values()) {
-        active.report({ status: 'error', error: token.error });
-      }
-      this.#subscriptions.clear();
-      for (const handle of [...this.#channels.values()]) {
-        handle.close(token.error);
-      }
-      this.#close();
+      this.#failAll(token.error);
       return false;
     }
     if (this.#open) {
       this.#send({ type: 'auth', access_token: token.data ?? '' });
     }
     return true;
+  }
+
+  /** Fails every subscription and closes every channel, then the connection. */
+  #failAll(error: BaseveoError): void {
+    for (const active of this.#subscriptions.values()) {
+      active.report({ status: 'error', error });
+    }
+    this.#subscriptions.clear();
+    for (const handle of [...this.#channels.values()]) {
+      handle.close(error);
+    }
+    this.#close();
   }
 
   #receive(data: string): void {
@@ -467,8 +513,16 @@ function parseRecord<Row>(
   return { data: parsed.data, error: null };
 }
 
-/** Opens a socket with the runtime's `WebSocket`. */
-export const openWebSocket: OpenSocket = (url, handlers) => {
+/**
+ * Whether the code runs in a browser page or worker. Server runtimes (Node.js, Deno, Bun) have
+ * neither global.
+ */
+function runsInBrowser(): boolean {
+  return 'document' in globalThis || 'WorkerGlobalScope' in globalThis;
+}
+
+/** Opens a socket with the runtime's `WebSocket`, which sets no headers. */
+function openWebSocket(url: string, handlers: SocketHandlers): RealtimeSocket {
   const socket = new WebSocket(url);
   socket.addEventListener('open', () => {
     handlers.open();
@@ -489,4 +543,4 @@ export const openWebSocket: OpenSocket = (url, handlers) => {
       socket.close();
     },
   };
-};
+}
