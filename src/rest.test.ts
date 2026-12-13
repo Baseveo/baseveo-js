@@ -92,13 +92,18 @@ describe('list and negated filters', () => {
     expect(server.sent[0]?.url.searchParams.get('title')).toBe('in.(milk,"eggs, large",3)');
   });
 
-  it('refuses a list value with a double quote without sending anything', async () => {
-    const { client, server } = clientWith();
+  it('escapes the quotes of a list value, and its backslashes once quoted', async () => {
+    const { client, server } = clientWith({ status: 200, body: [] });
 
-    const { error } = await client.from('todos').select().in('title', ['say "hi"']);
+    await client
+      .from('todos')
+      .select()
+      .in('title', ['say "hi"', 'C:\\, D:\\', 'a\\b'])
+      .not('note', 'in', ['"']);
 
-    expect(error?.code).toBe('invalid_query');
-    expect(server.sent).toHaveLength(0);
+    const sent = server.sent[0]?.url.searchParams;
+    expect(sent?.get('title')).toBe('in.("say \\"hi\\"","C:\\\\, D:\\\\",a\\b)');
+    expect(sent?.get('note')).toBe('not.in.("\\"")');
   });
 
   it('negates comparisons, is and lists', async () => {

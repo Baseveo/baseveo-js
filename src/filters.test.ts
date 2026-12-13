@@ -2,6 +2,7 @@ import { describe, expect, it } from 'vitest';
 import { z } from 'zod';
 
 import { createClient } from './client.js';
+import { escapeLike } from './rest.js';
 import { fakeFetch, type FakeAnswer } from './test-support/fake-fetch.js';
 
 function clientWith(...answers: FakeAnswer[]) {
@@ -89,6 +90,21 @@ describe('advanced filters', () => {
       'ilike all',
       (query: Query) => query.ilikeAllOf('title', ['*a*', 'x,y']),
       'title=ilike(all).{*a*,"x,y"}',
+    ],
+    [
+      'a pattern as it is given',
+      (query: Query) => query.like('title', '*100%\\*'),
+      'title=like.*100%\\*',
+    ],
+    [
+      'a search term with special characters',
+      (query: Query) => query.ilike('title', `*${escapeLike('a*b\\c_%')}*`),
+      'title=ilike.*a\\*b\\\\c_%*',
+    ],
+    [
+      'an escaped term in a list of patterns',
+      (query: Query) => query.likeAnyOf('title', [`${escapeLike('a*')}*`]),
+      'title=like(any).{"a\\\\**"}',
     ],
     [
       'a quote in an array element',

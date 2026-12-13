@@ -6,15 +6,7 @@
  */
 import { z } from 'zod';
 
-import {
-  BaseveoError,
-  failure,
-  parseWith,
-  success,
-  type Request,
-  type Result,
-  type RowsReply,
-} from './http.js';
+import { failure, parseWith, success, type Request, type Result, type RowsReply } from './http.js';
 
 /** A value a filter compares a column with. Use `is` to compare with `null`. */
 export type FilterValue = string | number | boolean;
@@ -112,8 +104,6 @@ export class FilterBuilder<Row, Data> implements PromiseLike<QueryResult<Data>> 
   protected readonly query = new URLSearchParams();
   protected readonly preferences = new Map<string, string>();
   readonly #orders = new Map<string, string[]>();
-  // A filter that cannot be written is reported when the request runs, so the chain stays fluent.
-  #invalid: BaseveoError | undefined;
 
   constructor(
     target: Target,
@@ -172,12 +162,15 @@ export class FilterBuilder<Row, Data> implements PromiseLike<QueryResult<Data>> 
     return this.#filter(column, 'lte', value);
   }
 
-  /** Case-sensitive pattern match; `%` or `*` stand for any characters. */
+  /**
+   * Case-sensitive pattern match, where `*` stands for any characters. `\*` is a literal star
+   * and `\\` a backslash: `escapeLike` writes them in a text to search for as it is.
+   */
   like(column: string, pattern: string): this {
     return this.#filter(column, 'like', pattern);
   }
 
-  /** Case-insensitive pattern match; `%` or `*` stand for any characters. */
+  /** Case-insensitive pattern match, with the patterns of `like`. */
   ilike(column: string, pattern: string): this {
     return this.#filter(column, 'ilike', pattern);
   }
@@ -189,8 +182,7 @@ export class FilterBuilder<Row, Data> implements PromiseLike<QueryResult<Data>> 
 
   /** Keeps rows where `column` is one of `values`. */
   in(column: string, values: readonly FilterValue[]): this {
-    const list = this.#list(values);
-    return list === undefined ? this : this.#add(column, `in.${list}`);
+    return this.#add(column, `in.${listLiteral(values)}`);
   }
 
   /** Keeps rows where `column` matches the POSIX regular expression `pattern`, case-sensitively. */
@@ -258,7 +250,7 @@ export class FilterBuilder<Row, Data> implements PromiseLike<QueryResult<Data>> 
     return this.#add(column, `${operator}${configuration}.${query}`);
   }
 
-  /** Keeps rows where `column` matches any of `patterns`; `*` stands for any characters. */
+  /** Keeps rows where `column` matches any of `patterns`, written as for `like`. */
   likeAnyOf(column: string, patterns: readonly string[]): this {
     return this.#add(column, `like(any).${arrayLiteral(patterns)}`);
   }
@@ -296,8 +288,7 @@ export class FilterBuilder<Row, Data> implements PromiseLike<QueryResult<Data>> 
     value: FilterValue | null | readonly FilterValue[],
   ): this {
     if (Array.isArray(value)) {
-      const list = this.#list(value);
-      return list === undefined ? this : this.#add(column, `not.in.${list}`);
+      return this.#add(column, `not.in.${listLiteral(value)}`);
     }
     return this.#add(column, `not.${operator}.${String(value)}`);
   }
@@ -305,7 +296,8 @@ export class FilterBuilder<Row, Data> implements PromiseLike<QueryResult<Data>> 
   /**
    * Keeps rows matching at least one of `filters`, written the way the service reads them:
    * `.or('age.lt.18,age.gt.65')`, with nested groups such as `and(done.is.false,id.gt.3)`.
-   * Double quotes protect commas and parentheses in a value.
+   * Double quotes protect commas and parentheses in a value; between them, `\"` is a quote and
+   * `\\` a backslash.
    */
   or(filters: string, options: ReferencedTableOption = {}): this {
     return this.#add(this.#name('or', options), `(${filters})`);
@@ -385,9 +377,6 @@ export class FilterBuilder<Row, Data> implements PromiseLike<QueryResult<Data>> 
 
   /** Sends the request. Awaiting the builder calls this. */
   async execute(): Promise<QueryResult<Data>> {
-    if (this.#invalid !== undefined) {
-      return { ...failure(this.#invalid), count: null };
-    }
     const reply = await this.#send(this.#request(false));
     if (reply.error !== null) {
       return { ...failure(reply.error), count: null };
@@ -407,7 +396,7 @@ export class FilterBuilder<Row, Data> implements PromiseLike<QueryResult<Data>> 
 
   /** Sends the request for a single row, as an object. */
   async #sendSingle(): Promise<Result<RowsReply>> {
-    return this.#invalid === undefined ? this.#send(this.#request(true)) : failure(this.#invalid);
+    return this.#send(this.#request(true));
   }
 
   #request(single: boolean): Request {
@@ -446,25 +435,6 @@ export class FilterBuilder<Row, Data> implements PromiseLike<QueryResult<Data>> 
     // Appended, not set: two filters on one column (a range) both apply.
     this.query.append(column, expression);
     return this;
-  }
-
-  /** Writes `(a,b,"c,d")`, quoting values that hold a comma. */
-  #list(values: readonly FilterValue[]): string | undefined {
-    const items: string[] = [];
-    for (const value of values) {
-      const text = String(value);
-      if (text.includes('"')) {
-        // The service's list syntax has no escape for a double quote.
-        this.#invalid = new BaseveoError(
-          0,
-          'invalid_query',
-          `in: values cannot contain a double quote: ${text}`,
-        );
-        return undefined;
-      }
-      items.push(text.includes(',') ? `"${text}"` : text);
-    }
-    return `(${items.join(',')})`;
   }
 }
 
@@ -537,6 +507,29 @@ const textSearchOperators = {
   websearch: 'wfts',
 } as const satisfies Record<TextSearchType | 'default', string>;
 
+/**
+ * Escapes the stars and backslashes of `text`, so that `like`, `ilike` and their `AnyOf` and
+ * `AllOf` forms search for it as it is.
+ * @example query.ilike('title', '*' + escapeLike(term) + '*')
+ */
+export function escapeLike(text: string): string {
+  return text.replace(/[\\*]/g, (character) => `\\${character}`);
+}
+
+/** Writes `text` in double quotes, escaping its quotes and backslashes. */
+function quoted(text: string): string {
+  return `"${text.replace(/[\\"]/g, (character) => `\\${character}`)}"`;
+}
+
+/** Writes the list of `in`, `(a,b,"c,d")`, quoting the values that hold a comma or a quote. */
+function listLiteral(values: readonly FilterValue[]): string {
+  const items = values.map((value) => {
+    const text = String(value);
+    return /[,"]/.test(text) ? quoted(text) : text;
+  });
+  return `(${items.join(',')})`;
+}
+
 /** Writes a value for an array, range or jsonb operator. */
 function containerLiteral(value: ContainerValue): string {
   if (typeof value === 'string') {
@@ -555,9 +548,7 @@ function arrayLiteral(values: readonly (FilterValue | null)[]): string {
       return 'NULL';
     }
     const text = String(value);
-    return text === '' || /^null$/i.test(text) || /[{}",\\\s]/.test(text)
-      ? `"${text.replace(/[\\"]/g, (character) => `\\${character}`)}"`
-      : text;
+    return text === '' || /^null$/i.test(text) || /[{}",\\\s]/.test(text) ? quoted(text) : text;
   });
   return `{${items.join(',')}}`;
 }
