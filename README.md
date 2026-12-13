@@ -197,13 +197,13 @@ await baseveo.from('todos').delete().eq('id', 4);
 
 Filters:
 
-- comparison: `eq`, `neq`, `gt`, `gte`, `lt`, `lte`, `isDistinct`, `is` (`null`, `true`, `false`, `'unknown'`), `in` (a value cannot contain a double quote);
-- text: `like`, `ilike` (`%` or `*` as wildcard, with no way yet to search for a literal `*`), `likeAnyOf`, `likeAllOf`, `ilikeAnyOf`, `ilikeAllOf`, `regexMatch`, `regexIMatch`;
+- comparison: `eq`, `neq`, `gt`, `gte`, `lt`, `lte`, `isDistinct`, `is` (`null`, `true`, `false`, `'unknown'`), `in`;
+- text: `like`, `ilike` (`*` is the only wildcard, `\*` a literal star and `\\` a backslash; `escapeLike(text)` escapes a term to search for as it is), `likeAnyOf`, `likeAllOf`, `ilikeAnyOf`, `ilikeAllOf`, `regexMatch`, `regexIMatch`;
 - arrays, ranges and `jsonb`: `contains`, `containedBy`, `overlaps` (an array becomes a Postgres array, an object a JSON document), `rangeGt`, `rangeGte`, `rangeLt`, `rangeLte`, `rangeAdjacent`;
 - full text: `textSearch(column, query, { type: 'plain' | 'phrase' | 'websearch', config: 'english' })`;
 - `not(column, operator, value)`, and `filter(column, operator, value)` to write a filter as the service reads it (`filter('tags', 'not.cs', '{urgent}')`).
 
-Several filters combine with AND; `or('age.lt.18,age.gt.65')` combines with OR, with nested `and(…)` groups. `update` and `delete` require a filter. A column name can be a JSON path (`eq('data->>name', 'cat')`), also in `select` and `order`; `select('id::text,data->>age::int')` casts.
+Several filters combine with AND; `or('age.lt.18,age.gt.65')` combines with OR, with nested `and(…)` groups; a value with a comma or a parenthesis goes in double quotes, where `\"` is a quote and `\\` a backslash. `update` and `delete` require a filter. A column name can be a JSON path (`eq('data->>name', 'cat')`), also in `select` and `order`; `select('id::text,data->>age::int')` casts.
 
 ```ts
 await baseveo
@@ -215,6 +215,10 @@ await baseveo
   .select()
   .contains('tags', ['cat', 'dog'])
   .ilikeAnyOf('title', ['*milk*', '*egg*']);
+await baseveo
+  .from('articles')
+  .select()
+  .ilike('title', `*${escapeLike(searchTerm)}*`); // import { escapeLike } from '@baseveo/baseveo-js'
 ```
 
 Another schema exposed by `baseveo-rest` (`DB_SCHEMAS`) is targeted with `schema`: `baseveo.schema('api').from('todos')`, `baseveo.schema('api').rpc('stats')`.

@@ -49,6 +49,7 @@ export { type Factor, type Metadata, type User } from './auth-user.js';
 export {
   FilterBuilder,
   QueryBuilder,
+  escapeLike,
   type ComparisonOperator,
   type ContainerValue,
   type CountMode,

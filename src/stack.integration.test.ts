@@ -12,6 +12,7 @@ import { z } from 'zod';
 
 import {
   createClient,
+  escapeLike,
   type BaseveoClient,
   type BroadcastMessage,
   type ChannelStatus,
@@ -145,6 +146,29 @@ describe('the SDK against a running stack', () => {
     expect(single.data).toEqual({ title: other });
     expect(missing).toEqual({ data: null, error: null, count: null });
     expect(several.error?.details.reason).toBe('multiple_rows');
+  });
+
+  it('matches quotes, stars, percents and backslashes as they are', async () => {
+    const marker = randomUUID();
+    const special = `${marker} say "hi", 100% a*b\\c`;
+    const similar = `${marker} say "hi", 1000 a-b\\c`;
+    expect(
+      (await alice.from('todos').insert([{ title: special }, { title: similar }])).error,
+    ).toBeNull();
+
+    const listed = await alice.from('todos').select('title').in('title', [special]);
+    const matched = await alice
+      .from('todos')
+      .select('title')
+      .like('title', `${marker}*${escapeLike('100% a*b\\c')}`);
+    const anyOf = await alice
+      .from('todos')
+      .select('title')
+      .ilikeAnyOf('title', [`${marker}*${escapeLike('A*B\\')}*`]);
+
+    expect(listed.data).toEqual([{ title: special }]);
+    expect(matched.data).toEqual([{ title: special }]);
+    expect(anyOf.data).toEqual([{ title: special }]);
   });
 
   it('filters with patterns, regular expressions and full-text search', async () => {
