@@ -37,7 +37,7 @@ permissions:
 
 jobs:
   integration:
-    runs-on: ubuntu-latest
+    runs-on: self-hosted
     timeout-minutes: 30
     outputs:
       version: ${{ steps.cli.outputs.version }}
@@ -164,6 +164,14 @@ jobs:
           path: ${{ runner.temp }}/results
           retention-days: 30
 
-      - name: Stop the stack
+      # The self-hosted runner keeps containers and volumes between jobs: `baseveo stop` keeps the
+      # data, and the next run would find the todos table already there. Delete both.
+      - name: Stop the stack and delete its data
         if: ${{ always() }}
-        run: baseveo --workdir "$PROJECT" stop || true
+        run: |
+          compose_file="$PROJECT/baseveo/.temp/docker-compose.yml"
+          # Nothing to stop when the job failed before the stack was created.
+          if [ -f "$compose_file" ]; then
+            docker compose --project-name baseveo-sdk-ci \
+              --file "$compose_file" --env-file "$PROJECT/baseveo/.env" down --volumes
+          fi
