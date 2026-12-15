@@ -30,8 +30,11 @@ const otherAddressMustConfirmSchema = z.object({ message: z.string() }).strict()
 const settingsSchema = z.object({
   /** `email` when sign-in by password is open, then the configured OAuth providers. */
   providers: z.array(z.string()),
-  /** Whether `signUp` is open; when not, accounts come from invitations only. */
-  signup_enabled: z.boolean(),
+  /**
+   * Whether `signUp` is open; when not, accounts come from invitations only. Servers older than
+   * the setting do not send it, and their sign-up is always open.
+   */
+  signup_enabled: z.boolean().default(true),
   /** Whether the server sends emails: links, codes and address changes need it. */
   email_enabled: z.boolean(),
   /** Whether sign-up waits for the address to be confirmed before opening a session. */
