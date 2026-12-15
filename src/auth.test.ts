@@ -622,6 +622,25 @@ describe('reauthenticating', () => {
 });
 
 describe('reading the settings', () => {
+  it('reports sign-up as open when the server is older than the setting', async () => {
+    const { client } = clientWith([
+      {
+        status: 200,
+        body: {
+          providers: ['email'],
+          email_enabled: true,
+          email_confirmation_required: false,
+          mfa_enabled: false,
+          anonymous_sign_in_enabled: false,
+        },
+      },
+    ]);
+
+    const { data } = await client.auth.getSettings();
+
+    expect(data?.signup_enabled).toBe(true);
+  });
+
   it('needs no session', async () => {
     const settings = {
       providers: ['email', 'github'],
