@@ -37,9 +37,7 @@ permissions:
 
 jobs:
   integration:
-    # The VPS runner only while the repository is private: a public repository takes pull requests
-    # from anyone, so its jobs run on GitHub-hosted runners (Baseveo/.github#6).
-    runs-on: ${{ github.event.repository.private && 'self-hosted' || 'ubuntu-latest' }}
+    runs-on: ubuntu-latest
     timeout-minutes: 30
     outputs:
       version: ${{ steps.cli.outputs.version }}
