@@ -20,7 +20,7 @@ jobs:
     permissions:
       contents: read
       packages: read
-    uses: $/.github/workflows/integration.yml
+    uses: ./.github/workflows/integration.yml
     secrets:
       BASEVEO_CLI_READ_TOKEN: ${{ secrets.BASEVEO_CLI_READ_TOKEN }}
 
