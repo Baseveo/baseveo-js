@@ -625,6 +625,7 @@ describe('reading the settings', () => {
   it('needs no session', async () => {
     const settings = {
       providers: ['email', 'github'],
+      signup_enabled: true,
       email_enabled: true,
       email_confirmation_required: false,
       mfa_enabled: true,
