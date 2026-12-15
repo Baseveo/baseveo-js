@@ -57,7 +57,7 @@ await baseveo.auth.signUp({ email, password, data: { name: 'Alice' } }); // crea
 await baseveo.auth.signInWithPassword({ email, password });
 const { data: user } = await baseveo.auth.getUser();
 await baseveo.auth.updateUser({ data: { theme: 'dark', lang: null } }); // lang is removed
-await baseveo.auth.updateUser({ email: newEmail }); // confirmed by the link sent to newEmail
+await baseveo.auth.updateUser({ email: newEmail, currentPassword }); // confirmed by the links sent to both addresses
 await baseveo.auth.signOut(); // or { scope: 'global' }, or { scope: 'others' } which keeps this one
 const { data: settings } = await baseveo.auth.getSettings(); // providers, emails, confirmation
 
@@ -67,6 +67,17 @@ const unsubscribe = baseveo.auth.onAuthStateChange((event, session) => {
 ```
 
 `data` becomes `user_metadata`, which the user writes themselves; `app_metadata` can only be written with the `service_role` key. Both are limited to 4 KiB and travel in the access token, where RLS policies read them through `baseveo.user_metadata()` and `baseveo.app_metadata()`. Only `app_metadata` is suitable for access decisions. A change only reaches the token on refresh: call `refreshSession()` after `updateUser({ data })` so policies see it. `updateUser` updates the session's user and announces `USER_UPDATED`.
+
+Changing the `password` or the `email` needs a fresh proof, however recent the sign-in, or `updateUser` fails with `reauthentication_needed`. Send the user's `currentPassword`; or, for a user without a password, call `reauthenticate()`, which emails a six-digit code to their address, and send it as `nonce` from the same session within 5 minutes. A second factor verified in this session less than 5 minutes ago counts too, as does the password reset or invitation link that opened the session. A wrong password or code fails with `reauthentication_not_valid`.
+
+```ts
+await baseveo.auth.updateUser({ password: newPassword, currentPassword });
+// or, without a password:
+await baseveo.auth.reauthenticate();
+await baseveo.auth.updateUser({ password: newPassword, nonce: codeFromTheEmail });
+```
+
+By default an address change is confirmed by both addresses, each with its own link or code. For the first one, `verifyOtp` answers `data: null` and opens no session; the second one opens the session as usual.
 
 ### Email links and codes
 

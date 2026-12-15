@@ -145,6 +145,25 @@ describe('email links and codes', () => {
     });
   });
 
+  it('opens no session when the other address must still confirm an address change', async () => {
+    const { client, events } = clientWith([
+      {
+        status: 200,
+        body: { message: 'confirmed: the address changes once the other address confirms too' },
+      },
+    ]);
+
+    const { data, error } = await client.auth.verifyOtp({
+      type: 'email_change',
+      token: 'link-token',
+    });
+
+    expect(error).toBeNull();
+    expect(data).toBeNull();
+    expect((await client.auth.getSession()).data).toBeNull();
+    expect(events).toEqual([]);
+  });
+
   it('returns the refusal of a used link and stays signed out', async () => {
     const { client, events } = clientWith([
       {
@@ -487,6 +506,39 @@ describe('updating the user', () => {
     });
   });
 
+  it('sends the current password as the proof of a password change', async () => {
+    const { client, server } = clientWith([
+      { status: 200, body: freshSession },
+      { status: 200, body: updated },
+    ]);
+    await client.auth.signInWithPassword(credentials);
+
+    await client.auth.updateUser({
+      password: 'a brand new long passphrase',
+      currentPassword: 'correct horse battery staple',
+    });
+
+    expect(server.sent[1]?.body).toEqual({
+      password: 'a brand new long passphrase',
+      current_password: 'correct horse battery staple',
+    });
+  });
+
+  it('sends the reauthentication code as nonce', async () => {
+    const { client, server } = clientWith([
+      { status: 200, body: freshSession },
+      { status: 200, body: updated },
+    ]);
+    await client.auth.signInWithPassword(credentials);
+
+    await client.auth.updateUser({ password: 'a brand new long passphrase', nonce: '042195' });
+
+    expect(server.sent[1]?.body).toEqual({
+      password: 'a brand new long passphrase',
+      nonce: '042195',
+    });
+  });
+
   it("keeps the session's user current and announces it", async () => {
     const storage = memoryStorage();
     const { client, events } = clientWith(
@@ -526,6 +578,44 @@ describe('updating the user', () => {
     const { client } = clientWith([]);
 
     const { error } = await client.auth.updateUser({ data: { name: 'Alice' } });
+
+    expect(error?.code).toBe('not_signed_in');
+  });
+});
+
+describe('reauthenticating', () => {
+  it('asks the server to email a code to the signed-in user', async () => {
+    const { client, server } = clientWith([{ status: 200, body: freshSession }, { status: 202 }]);
+    await client.auth.signInWithPassword(credentials);
+
+    const { data, error } = await client.auth.reauthenticate();
+
+    expect(error).toBeNull();
+    expect(data).toBeNull();
+    expect(server.sent[1]?.method).toBe('POST');
+    expect(server.sent[1]?.url.pathname).toBe('/auth/v1/reauthenticate');
+    expect(server.sent[1]?.headers.authorization).toBe('Bearer alice-token');
+  });
+
+  it('returns the refusal', async () => {
+    const { client } = clientWith([
+      { status: 200, body: freshSession },
+      {
+        status: 429,
+        body: { error: 'rate_limited', message: 'too soon', reason: 'email_sent_recently' },
+      },
+    ]);
+    await client.auth.signInWithPassword(credentials);
+
+    const { error } = await client.auth.reauthenticate();
+
+    expect(error?.details.reason).toBe('email_sent_recently');
+  });
+
+  it('fails without a session', async () => {
+    const { client } = clientWith([]);
+
+    const { error } = await client.auth.reauthenticate();
 
     expect(error?.code).toBe('not_signed_in');
   });

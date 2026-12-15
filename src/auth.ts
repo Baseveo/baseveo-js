@@ -24,6 +24,9 @@ const sessionSchema = z.object({
 // Sign-up's answer when the account must confirm its address before getting a session.
 const confirmationSentSchema = z.object({ confirmation_sent: z.literal(true) });
 
+/** What `/verify` answers, without a session, to the first of the two confirmations of a secure address change. */
+const otherAddressMustConfirmSchema = z.object({ message: z.string() }).strict();
+
 const settingsSchema = z.object({
   /** `email` when sign-in by password is open, then the configured OAuth providers. */
   providers: z.array(z.string()),
@@ -70,14 +73,27 @@ export interface SignUpCredentials extends Credentials, EmailRedirectOptions {
 /** What to change on the signed-in account; at least one field. */
 export interface UserUpdate {
   /**
-   * Asks for a change of address, which only the link sent to the new one confirms. Until then
-   * the user keeps the current address and `new_email` shows the pending one.
+   * Asks for a change of address. By default a link goes to each address and both must be used;
+   * when the server turns secure address change off, only the link sent to the new one
+   * confirms it. Until then the user keeps the current address and `new_email` shows the
+   * pending one.
    */
   email?: string;
   /** Ends the other sessions and cancels a pending address change. */
   password?: string;
   /** Merged into `user_metadata`. */
   data?: Metadata;
+  /**
+   * A change of `password` or `email` needs a fresh proof, however recent the sign-in: this
+   * field, `nonce`, or a second factor verified in this session less than 5 minutes ago (as
+   * after a password reset link). Without one the server answers 401 `reauthentication_needed`.
+   */
+  currentPassword?: string;
+  /**
+   * The code `reauthenticate` emails, for users without a password; it only works in the session
+   * that asked for it, within 5 minutes.
+   */
+  nonce?: string;
 }
 
 /** What an email link or code is for, as its `type` parameter says. */
@@ -230,14 +246,26 @@ export class AuthClient {
    * Signs in with an email's link or code: confirms an address, signs in after `signInWithOtp`,
    * accepts an invitation, confirms an address change, or opens the session in which the user
    * chooses a new password through `updateUser` after `resetPasswordForEmail`. A link's page
-   * should remove the token from its URL once it is used.
+   * should remove the token from its URL once it is used. For the first of the two addresses
+   * that confirm a secure address change, `data` is `null`: no session opens until the other
+   * address confirms too.
    */
-  async verifyOtp(params: VerifyOtpParams): Promise<Result<Session>> {
+  async verifyOtp(params: VerifyOtpParams): Promise<Result<Session | null>> {
     const body =
       'token' in params
         ? { type: params.type, token: params.token }
         : { type: params.type, email: params.email, code: params.code };
-    return this.#startSession('/auth/v1/verify', undefined, body);
+    const response = await this.#transport.send({ method: 'POST', path: '/auth/v1/verify', body });
+    if (response.error !== null) {
+      return failure(response.error);
+    }
+    if (
+      params.type === 'email_change' &&
+      otherAddressMustConfirmSchema.safeParse(response.data).success
+    ) {
+      return success(null);
+    }
+    return this.#adoptNewSession(response.data);
   }
 
   /**
@@ -461,6 +489,8 @@ export class AuthClient {
         password: update.password,
         data: update.data,
         redirect_to: options.redirectTo,
+        current_password: update.currentPassword,
+        nonce: update.nonce,
       },
     });
     if (response.error !== null) {
@@ -472,6 +502,27 @@ export class AuthClient {
       await this.#replaceSession({ ...this.#session, user: user.data }, 'USER_UPDATED');
     }
     return user;
+  }
+
+  /**
+   * Emails a six-digit code to the signed-in user's address, to send as `nonce` to `updateUser`
+   * when changing the password or the address without the current password. The code works
+   * once, only from this session, and expires after 5 minutes.
+   */
+  async reauthenticate(): Promise<Result<null>> {
+    const session = await this.getSession();
+    if (session.error !== null) {
+      return failure(session.error);
+    }
+    if (session.data === null) {
+      return failure(new BaseveoError(401, 'not_signed_in', 'nobody is signed in'));
+    }
+    const response = await this.#transport.send({
+      method: 'POST',
+      path: '/auth/v1/reauthenticate',
+      accessToken: session.data.access_token,
+    });
+    return response.error === null ? success(null) : failure(response.error);
   }
 
   /** Reads how the project lets users in; needs no session. */
