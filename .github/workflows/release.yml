@@ -1,7 +1,8 @@
 # Runs when a version tag (v1.2.3, v1.2.3-rc.1) is pushed: runs the checks and the integration
 # suite against the latest Baseveo release, publishes the package to npm with provenance, then
 # creates the GitHub release. The SDK has its own version: the tag must match
-# the version in package.json.
+# the version in package.json. The publish job runs in the npm environment, which only accepts
+# v*.*.* tags, and npm's trusted publisher names that environment: only that job can publish.
 name: release
 
 on:
@@ -26,6 +27,7 @@ jobs:
 
   publish:
     needs: integration
+    environment: npm
     runs-on: ubuntu-latest
     timeout-minutes: 15
     permissions:
@@ -69,7 +71,8 @@ jobs:
       - run: pnpm check
       # Trusted publishing (OIDC) is the normal way, with no stored token. NPM_TOKEN is only for
       # a publish that trusted publishing cannot do, such as the very first one if npm refuses
-      # to set up a trusted publisher before the package exists: remove the secret afterwards.
+      # to set up a trusted publisher before the package exists. It is then a secret of the npm
+      # environment, never of the repository, and is removed afterwards.
       - name: Publish to npm
         env:
           NPM_TOKEN: ${{ secrets.NPM_TOKEN }}
