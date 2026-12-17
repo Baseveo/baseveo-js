@@ -43,7 +43,7 @@ jobs:
     permissions:
       contents: read
       packages: read
-    uses: ./.github/workflows/integration.yml
+    uses: $/.github/workflows/integration.yml
     with:
       version: ${{ needs.authorize.outputs.candidate }}
     secrets:
