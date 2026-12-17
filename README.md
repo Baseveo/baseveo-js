@@ -441,9 +441,9 @@ The `e2e` workflow tests the SDK checkout against the other repositories' `main`
    - it was merged through a pull request: `gh api repos/Baseveo/baseveo-js/commits/<sha>/pulls` lists it;
    - its checks on `main` passed: `gh api repos/Baseveo/baseveo-js/commits/<sha>/check-runs --jq '.check_runs[] | [.name, .conclusion]'`.
 
-   Then `git tag -a v1.2.0 -m v1.2.0 <sha> && git push origin v1.2.0`.
+   Obtain the [signed SDK qualification](https://github.com/Baseveo/.github/blob/main/RELEASE-QUALIFICATION.md) for the exact archive, source revision and platform integration target. Then `git tag -a v1.2.0 -m v1.2.0 <sha> && git push origin v1.2.0`.
 
-3. `release.yml` checks that the tag matches `package.json`, runs `pnpm check` and the integration suite against the latest Baseveo release, publishes to npm from the `npm` environment, then creates the GitHub release. A published version never changes: if something is wrong, release the next one.
+3. `release.yml` checks that the tag matches `package.json`, runs `pnpm check` and the integration suite against the approved Baseveo version, verifies the packed archive and publishes that archive to npm from the `npm` environment, then creates the GitHub release. A published version never changes: if something is wrong, release the next one.
 
 ## Planned work
 

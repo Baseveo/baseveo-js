@@ -1,5 +1,5 @@
 # Runs when a version tag (v1.2.3, v1.2.3-rc.1) is pushed: runs the checks and the integration
-# suite against the latest Baseveo release, publishes the package to npm with provenance, then
+# suite against the approved Baseveo release, publishes the package to npm with provenance, then
 # creates the GitHub release. The SDK has its own version: the tag must match
 # the version in package.json. The publish job runs in the npm environment, which only accepts
 # v*.*.* tags, and npm's trusted publisher names that environment: only that job can publish.
@@ -17,16 +17,40 @@ concurrency:
   cancel-in-progress: false
 
 jobs:
+  authorize:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    outputs:
+      approval: ${{ steps.qualification.outputs.approval }}
+      candidate: ${{ steps.qualification.outputs.candidate }}
+    steps:
+      - name: Verify signed release qualification
+        id: qualification
+        shell: bash
+        env:
+          GH_TOKEN: ${{ secrets.BASEVEO_QUALIFICATION_READ_TOKEN || github.token }}
+          BASEVEO_QUALIFICATION_KEY: ${{ vars.BASEVEO_QUALIFICATION_KEY }}
+          BASEVEO_REVIEW_KEY: ${{ vars.BASEVEO_REVIEW_KEY }}
+          VERSION: ${{ github.ref_name }}
+        run: |
+          verifier=$(mktemp)
+          gh api repos/Baseveo/.github/git/blobs/9534c2ad0fb19b96e2c3581e3cb34c32bff18007 --jq .content | base64 --decode > "$verifier"
+          echo "e0f33817921293747f5e13f0144b51bbf57ca041d688ba38162d4f82f4780101  $verifier" | sha256sum --check --status
+          python3 -I "$verifier" -- sdk "$VERSION"
+
   integration:
+    needs: authorize
     permissions:
       contents: read
       packages: read
-    uses: $/.github/workflows/integration.yml
+    uses: ./.github/workflows/integration.yml
+    with:
+      version: ${{ needs.authorize.outputs.candidate }}
     secrets:
       BASEVEO_CLI_READ_TOKEN: ${{ secrets.BASEVEO_CLI_READ_TOKEN }}
 
   publish:
-    needs: integration
+    needs: [authorize, integration]
     environment: npm
     runs-on: ubuntu-latest
     timeout-minutes: 15
@@ -69,27 +93,61 @@ jobs:
           node -e 'const [a, b, c] = process.argv[1].split(".").map(Number); process.exit(a > 11 || (a === 11 && (b > 5 || (b === 5 && c >= 1))) ? 0 : 1)' "$(npm --version)"
       - run: pnpm install --frozen-lockfile
       - run: pnpm check
+      - name: Pack the exact archive for publication
+        run: npm pack --ignore-scripts --pack-destination "$RUNNER_TEMP"
+      - name: Verify signed release qualification
+        id: qualification
+        shell: bash
+        env:
+          GH_TOKEN: ${{ secrets.BASEVEO_QUALIFICATION_READ_TOKEN || github.token }}
+          BASEVEO_QUALIFICATION_KEY: ${{ vars.BASEVEO_QUALIFICATION_KEY }}
+          BASEVEO_REVIEW_KEY: ${{ vars.BASEVEO_REVIEW_KEY }}
+          VERSION: ${{ github.ref_name }}
+          APPROVAL: ${{ needs.authorize.outputs.approval }}
+          TESTED: ${{ needs.integration.outputs.version }}
+        run: |
+          verifier=$(mktemp)
+          gh api repos/Baseveo/.github/git/blobs/9534c2ad0fb19b96e2c3581e3cb34c32bff18007 --jq .content | base64 --decode > "$verifier"
+          echo "e0f33817921293747f5e13f0144b51bbf57ca041d688ba38162d4f82f4780101  $verifier" | sha256sum --check --status
+          python3 -I "$verifier" --expected "$APPROVAL" --integration "$TESTED" --files "$RUNNER_TEMP/baseveo-baseveo-js-${VERSION#v}.tgz" -- sdk "$VERSION"
       # Trusted publishing (OIDC) is the normal way, with no stored token. NPM_TOKEN is only for
       # a publish that trusted publishing cannot do, such as the very first one if npm refuses
       # to set up a trusted publisher before the package exists. It is then a secret of the npm
       # environment, never of the repository, and is removed afterwards.
       - name: Publish to npm
         env:
+          TAG: ${{ github.ref_name }}
           NPM_TOKEN: ${{ secrets.NPM_TOKEN }}
         run: |
           if [ -n "$NPM_TOKEN" ]; then
             printf '//registry.npmjs.org/:_authToken=%s\n' "$NPM_TOKEN" > "$RUNNER_TEMP/.npmrc"
             export NPM_CONFIG_USERCONFIG="$RUNNER_TEMP/.npmrc"
           fi
-          npm publish --provenance --access public --tag "$DIST_TAG"
+          npm publish "$RUNNER_TEMP/baseveo-baseveo-js-${TAG#v}.tgz" --ignore-scripts --provenance --access public --tag "$DIST_TAG"
 
   github-release:
-    needs: [integration, publish]
+    needs: [authorize, integration, publish]
+    environment: release
     runs-on: ubuntu-latest
     timeout-minutes: 5
     permissions:
       contents: write
     steps:
+      - name: Verify signed release qualification
+        id: qualification
+        shell: bash
+        env:
+          GH_TOKEN: ${{ secrets.BASEVEO_QUALIFICATION_READ_TOKEN || github.token }}
+          BASEVEO_QUALIFICATION_KEY: ${{ vars.BASEVEO_QUALIFICATION_KEY }}
+          BASEVEO_REVIEW_KEY: ${{ vars.BASEVEO_REVIEW_KEY }}
+          VERSION: ${{ github.ref_name }}
+          APPROVAL: ${{ needs.authorize.outputs.approval }}
+          TESTED: ${{ needs.integration.outputs.version }}
+        run: |
+          verifier=$(mktemp)
+          gh api repos/Baseveo/.github/git/blobs/9534c2ad0fb19b96e2c3581e3cb34c32bff18007 --jq .content | base64 --decode > "$verifier"
+          echo "e0f33817921293747f5e13f0144b51bbf57ca041d688ba38162d4f82f4780101  $verifier" | sha256sum --check --status
+          python3 -I "$verifier" --expected "$APPROVAL" --integration "$TESTED" -- sdk "$VERSION"
       - name: Create the GitHub release
         env:
           GH_TOKEN: ${{ github.token }}
