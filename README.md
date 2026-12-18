@@ -258,15 +258,15 @@ await baseveo.from('messages').insert({ body: 'hello' }, { returning: 'minimal' 
 Without a schema, a row is a `Record<string, unknown>`. With a zod schema, each row is checked and typed; a row that does not match gives an `invalid_response` error:
 
 ```ts
-const todo = z.object({ id: z.number(), title: z.string() });
-const { data } = await baseveo.from('todos', todo).select('id,title'); // data: { id: number; title: string }[] | null
+const todo = z.object({ id: z.string(), title: z.string() }); // id is a bigint: see Numbers
+const { data } = await baseveo.from('todos', todo).select('id,title'); // data: { id: string; title: string }[] | null
 ```
 
 ## Functions
 
 ```ts
 const { data } = await baseveo.rpc('add_todo', { title: 'milk' }); // data: unknown
-const { data: total } = await baseveo.rpc('count_todos', {}, z.number()); // checked and typed
+const { data: total } = await baseveo.rpc('count_todos', {}, z.string()); // checked and typed: count() is a bigint
 const { data: todo } = await baseveo.rpc(addTodoFunction, { title: 'milk' }); // generated definition
 ```
 
@@ -345,6 +345,24 @@ A file too large for its bucket gives `file_too_large`, a refused type `invalid_
 ## Generated types
 
 `baseveo gen types -o src/database.ts` (see `baseveo-cli`) writes a zod schema per table and view, and a definition per function: `baseveo.from('todos', todosRow)` checks and types the rows, `baseveo.rpc(addTodoFunction, { title })` the arguments and the result.
+
+## Numbers
+
+`numeric` (`decimal`) and `bigint` values arrive as strings holding every digit, from the rest API and from Realtime, with or without a schema: a JavaScript number would round an amount in a sum, and a `bigint` key beyond 2^53 (`9007199254740993` becomes `9007199254740992`). `smallint`, `integer`, `real` and `double precision` stay numbers, `null` stays `null`, and `json` and `jsonb` arrive as they are stored. `baseveo gen types` types these columns, arguments and results as strings; see [Numbers](https://github.com/Baseveo/baseveo-rest#numbers) in baseveo-rest for the rule.
+
+Send them as strings too: `.eq('id', '9223372036854775807')`, `.insert({ amount: '19.90' })`, `rpc(refundFunction, { amount: '19.90' })`. When a schema gives the column or argument as a string, a call that holds an integer beyond 2^53 there fails with `unsafe_integer` and sends nothing, since that number has already lost digits. Without a schema, values go out as they are, unchecked.
+
+Convert explicitly, with the precision the code needs:
+
+```ts
+const id = BigInt(payment.id); // a JavaScript bigint, exact
+const shown = Number(payment.amount).toFixed(2); // a number: fine to display, rounded beyond 15 digits
+const total = new Decimal(payment.amount).times(3).toFixed(2); // exact, with a decimal library such as decimal.js
+```
+
+Sums and totals are simplest in SQL, in a view or a function that returns them as `numeric`.
+
+Code written when these values were JSON numbers breaks in three ways. A schema with `z.number()` for such a column now gives `invalid_response`: run `baseveo gen types` again, or write `z.string()`. Arithmetic and comparisons on the raw values (`payment.amount + 1`, `todo.id === 4`) now concatenate or compare strings: convert first. And a function that returns a `bigint`, such as one returning `count(*)`, answers a string.
 
 ## Realtime
 

@@ -26,7 +26,8 @@ mv "$config.new" "$config"
 grep -q 'anonymous_sign_in: true' "$config"
 grep -Eq '^MFA_ENCRYPTION_KEY=.+' "$envfile"
 cli migration new todos
-cat .github/integration/todos.sql .github/e2e/realtime.sql > "$project"/baseveo/migrations/*_todos.sql
+cat .github/integration/todos.sql .github/e2e/realtime.sql .github/e2e/exact-numbers.sql \
+  > "$project"/baseveo/migrations/*_todos.sql
 
 # start prints the generated keys on stdout.
 cli start --source "$sources" > /dev/null
@@ -35,6 +36,26 @@ source "$envfile"
 export BASEVEO_URL=http://127.0.0.1:54400
 export BASEVEO_ANON_KEY="$ANON_KEY" BASEVEO_SERVICE_ROLE_KEY="$SERVICE_ROLE_KEY"
 export BASEVEO_STUDIO_URL=http://127.0.0.1:54402
+
+# A client compiled against the packed SDK and the schema gen types writes for this database,
+# with the zod and TypeScript versions the SDK is built with.
+consumer="$project/consumer"
+mkdir -p "$consumer/src"
+cp .github/e2e/consumer/tsconfig.json "$consumer"
+cp .github/e2e/consumer/main.ts "$consumer/src"
+cli gen types -o "$consumer/src/database.ts"
+pnpm build
+npm pack --ignore-scripts --pack-destination "$consumer" > /dev/null
+versions=$(node -p '["zod", "typescript", "@types/node"].map(name => `${name}@${require(`${name}/package.json`).version}`).join(" ")')
+(
+  cd "$consumer"
+  echo '{ "private": true, "type": "module" }' > package.json
+  # shellcheck disable=SC2086 # one argument per package
+  npm install --ignore-scripts --no-audit --no-fund --save-exact ./baseveo-baseveo-js-*.tgz $versions > /dev/null
+  ./node_modules/.bin/tsc -p .
+  node dist/main.js
+)
+
 pnpm test:integration --reporter=default --reporter=json --outputFile.json="$project/results.json"
 node -e 'const results = require(process.argv[1])
 const tests = results.testResults.flatMap(file => file.assertionResults)

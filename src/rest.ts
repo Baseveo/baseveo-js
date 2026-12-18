@@ -6,7 +6,16 @@
  */
 import { z } from 'zod';
 
-import { failure, parseWith, success, type Request, type Result, type RowsReply } from './http.js';
+import { fieldSchema, unsafeIntegerError, unsafeIntegerInFields } from './exact-numbers.js';
+import {
+  BaseveoError,
+  failure,
+  parseWith,
+  success,
+  type Request,
+  type Result,
+  type RowsReply,
+} from './http.js';
 
 /** A value a filter compares a column with. Use `is` to compare with `null`. */
 export type FilterValue = string | number | boolean;
@@ -104,6 +113,8 @@ export class FilterBuilder<Row, Data> implements PromiseLike<QueryResult<Data>> 
   protected readonly query = new URLSearchParams();
   protected readonly preferences = new Map<string, string>();
   readonly #orders = new Map<string, string[]>();
+  /** Why the request will not be sent, found while it was built. */
+  #refused: BaseveoError | undefined;
 
   constructor(
     target: Target,
@@ -182,6 +193,7 @@ export class FilterBuilder<Row, Data> implements PromiseLike<QueryResult<Data>> 
 
   /** Keeps rows where `column` is one of `values`. */
   in(column: string, values: readonly FilterValue[]): this {
+    this.#checkValue(column, values);
     return this.#add(column, `in.${listLiteral(values)}`);
   }
 
@@ -197,6 +209,7 @@ export class FilterBuilder<Row, Data> implements PromiseLike<QueryResult<Data>> 
 
   /** Keeps rows where `column` is distinct from `value`: `IS DISTINCT FROM`, where null is a value. */
   isDistinct(column: string, value: FilterValue): this {
+    this.#checkValue(column, value);
     return this.#add(column, `isdistinct.${String(value)}`);
   }
 
@@ -287,6 +300,7 @@ export class FilterBuilder<Row, Data> implements PromiseLike<QueryResult<Data>> 
     operator: ComparisonOperator | 'is' | 'in',
     value: FilterValue | null | readonly FilterValue[],
   ): this {
+    this.#checkValue(column, value);
     if (Array.isArray(value)) {
       return this.#add(column, `not.in.${listLiteral(value)}`);
     }
@@ -377,6 +391,9 @@ export class FilterBuilder<Row, Data> implements PromiseLike<QueryResult<Data>> 
 
   /** Sends the request. Awaiting the builder calls this. */
   async execute(): Promise<QueryResult<Data>> {
+    if (this.#refused !== undefined) {
+      return { ...failure(this.#refused), count: null };
+    }
     const reply = await this.#send(this.#request(false));
     if (reply.error !== null) {
       return { ...failure(reply.error), count: null };
@@ -396,6 +413,9 @@ export class FilterBuilder<Row, Data> implements PromiseLike<QueryResult<Data>> 
 
   /** Sends the request for a single row, as an object. */
   async #sendSingle(): Promise<Result<RowsReply>> {
+    if (this.#refused !== undefined) {
+      return failure(this.#refused);
+    }
     return this.#send(this.#request(true));
   }
 
@@ -428,7 +448,32 @@ export class FilterBuilder<Row, Data> implements PromiseLike<QueryResult<Data>> 
   }
 
   #filter(column: string, operator: ComparisonOperator, value: FilterValue): this {
+    this.#checkValue(column, value);
     return this.#add(column, `${operator}.${String(value)}`);
+  }
+
+  /**
+   * Refuses the request when value, compared to column, holds an integer a JavaScript number
+   * may have rounded and the row schema wants the column as a string. An array is the list of
+   * `in`, each of its values compared to the column.
+   */
+  #checkValue(column: string, value: unknown): void {
+    const field = fieldSchema(this.#row, column);
+    if (field === undefined) {
+      return;
+    }
+    for (const item of Array.isArray(value) ? (value as unknown[]) : [value]) {
+      this.#refuse(unsafeIntegerError(field, column, item));
+    }
+  }
+
+  /** Refuses the request when a field of values breaks the rule of #checkValue for schema. */
+  protected checkFields(values: unknown, schema: z.core.$ZodType = this.#row): void {
+    this.#refuse(unsafeIntegerInFields(schema, values));
+  }
+
+  #refuse(error: BaseveoError | undefined): void {
+    this.#refused ??= error;
   }
 
   #add(column: string, expression: string): this {
@@ -493,6 +538,7 @@ export class QueryBuilder<Row> extends FilterBuilder<Row, Row[]> {
   protected write(method: Request['method'], body: unknown, options: WriteOptions): this {
     this.method = method;
     this.body = body;
+    this.checkFields(body);
     if (options.returning !== undefined) {
       this.preferences.set('return', options.returning);
     }

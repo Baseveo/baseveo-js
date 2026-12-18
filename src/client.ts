@@ -171,6 +171,7 @@ export function createClient(options: ClientOptions): BaseveoClient {
         return callFunction(sendRowsAsCaller, target.name, functionArguments, target.returns, {
           ...callOptions,
           ...inSchema,
+          argumentsSchema: target.arguments,
         });
       }
       if (isSchema(schemaOrOptions)) {
