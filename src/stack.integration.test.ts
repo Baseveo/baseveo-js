@@ -32,7 +32,8 @@ const url = requiredVariable('BASEVEO_URL');
 const anonKey = requiredVariable('BASEVEO_ANON_KEY');
 const serviceRoleKey = requiredVariable('BASEVEO_SERVICE_ROLE_KEY');
 const password = 'correct horse battery';
-const todo = z.object({ id: z.number(), owner: z.string(), title: z.string() });
+// The key is a bigint, which rest writes as a JSON string (Baseveo/baseveo-rest#17).
+const todo = z.object({ id: z.string(), owner: z.string(), title: z.string() });
 
 async function signedUpClient(): Promise<BaseveoClient> {
   const client = realtimeClient(anonKey);
