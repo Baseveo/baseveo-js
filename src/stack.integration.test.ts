@@ -102,6 +102,40 @@ if (studio) {
       await browser.close();
     }
   }, 45000);
+
+  it('edits in Studio only the row of a key beyond 2^53, not its neighbour', async () => {
+    // 2^53 and 2^53 + 1: the same JavaScript number, so a key read as a number would edit
+    // the wrong row. The payments table comes from .github/e2e/exact-numbers.sql.
+    const admin = createClient({ url, apiKey: serviceRoleKey });
+    const owner = randomUUID();
+    const keys = ['9007199254740992', '9007199254740993'];
+    const inserted = await admin
+      .from('payments')
+      .insert(keys.map((id) => ({ id, owner, amount: '1.00', quantity: 1 })));
+    expect(inserted.error).toBeNull();
+    const browser = await chromium.launch({ channel: 'chrome' });
+    try {
+      const page = await browser.newPage();
+      await page.goto(studio + '/tables/public/payments');
+      const row = page.getByRole('row').filter({ hasText: '9007199254740993' });
+      await row.getByRole('button', { name: 'Edit' }).click();
+      await page.getByLabel(/^amount/).fill('19.90');
+      await page.getByRole('button', { name: 'Save' }).click();
+      await page.getByRole('button', { name: 'Add row' }).waitFor({ state: 'visible' });
+
+      const { data } = await admin
+        .from('payments')
+        .select('id,amount,quantity')
+        .in('id', keys)
+        .order('id');
+      expect(data).toEqual([
+        { id: '9007199254740992', amount: '1.00', quantity: 1 },
+        { id: '9007199254740993', amount: '19.90', quantity: 1 },
+      ]);
+    } finally {
+      await browser.close();
+    }
+  }, 45000);
 }
 
 describe('the SDK against a running stack', () => {
