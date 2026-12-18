@@ -44,7 +44,7 @@ export function callFunction<Output>(
   name: string,
   functionArguments: FunctionArguments,
   resultSchema: z.ZodType<Output>,
-  options: CallOptions & { schema?: string },
+  options: CallOptions & { schema?: string; argumentsSchema?: z.ZodType },
 ): FilterBuilder<ResultRow<Output>, Output> {
   const rowSchema = (
     resultSchema instanceof z.ZodArray ? resultSchema.element : resultSchema
@@ -55,7 +55,7 @@ export function callFunction<Output>(
     rowSchema,
     resultSchema,
   );
-  return builder.withArguments(functionArguments, options);
+  return builder.withArguments(functionArguments, options, options.argumentsSchema);
 }
 
 function pick(schema: string | undefined): { schema?: string } {
@@ -73,7 +73,18 @@ class FunctionCall<Row, Output> extends FilterBuilder<Row, Output> {
     super(target, send, rowSchema, resultSchema, null);
   }
 
-  withArguments(functionArguments: FunctionArguments, options: CallOptions): this {
+  /**
+   * Sends functionArguments. With argumentsSchema, from a FunctionDefinition, an integer a
+   * JavaScript number may have rounded is refused where the function takes a string.
+   */
+  withArguments(
+    functionArguments: FunctionArguments,
+    options: CallOptions,
+    argumentsSchema: z.ZodType | undefined,
+  ): this {
+    if (argumentsSchema !== undefined) {
+      this.checkFields(functionArguments, argumentsSchema);
+    }
     if (options.count !== undefined) {
       this.preferences.set('count', options.count);
     }

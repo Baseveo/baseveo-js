@@ -336,6 +336,45 @@ describe('server messages', () => {
     });
   });
 
+  it.each([
+    {
+      name: 'with a generated schema',
+      schema: z.object({ id: z.string(), amount: z.string().nullable(), count: z.number() }),
+    },
+    { name: 'without a schema', schema: undefined },
+  ])('deliver numeric and bigint strings untouched, $name', async ({ schema }) => {
+    const server = fakeServer();
+    const onChange = vi.fn<(change: Change<unknown>) => void>();
+    const realtime = new RealtimeClient(
+      url,
+      'key',
+      fakeAuth(success(undefined)),
+      server.openSocket,
+    );
+    if (schema === undefined) {
+      realtime.subscribe({ table: 'payments' }, { onChange });
+    } else {
+      realtime.subscribe({ table: 'payments' }, { onChange }, schema);
+    }
+    await opened(server);
+    const record = { id: '9223372036854775807', amount: '19.90', count: 3 };
+
+    server.push({
+      type: 'change',
+      id: '1',
+      table: 'payments',
+      event: 'UPDATE',
+      record,
+      old_record: { id: '-9223372036854775808' },
+      commit_timestamp: '2026-12-04T10:00:00Z',
+    });
+
+    expect(onChange.mock.lastCall?.[0]).toMatchObject({
+      record,
+      old_record: { id: '-9223372036854775808' },
+    });
+  });
+
   it('report a refused subscription and forget it', async () => {
     const server = fakeServer();
     const onStatus = vi.fn<(status: SubscriptionStatus) => void>();
