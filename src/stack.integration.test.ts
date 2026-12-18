@@ -65,7 +65,9 @@ if (studio) {
             if (record) seen.push(record.title);
           },
         },
-        todo,
+        // Only the title: the test reads nothing else, and the key's JSON form belongs to
+        // Realtime (Baseveo/baseveo-realtime#19).
+        z.object({ title: z.string() }),
       );
       await vi.waitFor(
         () => {
