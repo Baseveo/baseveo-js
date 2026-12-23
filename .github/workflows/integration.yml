@@ -164,9 +164,7 @@ jobs:
           path: ${{ runner.temp }}/results
           retention-days: 30
 
-      # GitHub-hosted runners start clean, but on a runner that keeps containers and volumes
-      # between jobs (as the self-hosted one does), `baseveo stop` keeps the data and the next run
-      # would find the todos table already there. Delete both.
+      # Remove containers and volumes, including the test database left by baseveo stop.
       - name: Stop the stack and delete its data
         if: ${{ always() }}
         run: |
