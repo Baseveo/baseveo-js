@@ -1,6 +1,6 @@
 # Runs the SDK's integration suite against a Baseveo stack started from published artifacts:
 # the CLI binary of one release and the service images of the same version, never sources.
-# Run by hand before qualifying a release candidate (releasing.md in Baseveo/baseveo-docs),
+# Run by hand before qualifying a release candidate,
 # by release.yml before the SDK is published, and on pull requests that change it.
 name: integration
 
