@@ -6,15 +6,9 @@ Part of [Baseveo](https://github.com/Baseveo), an open source backend-as-a-servi
 
 ## Getting started
 
-The package is not on npm yet. During the public alpha, build it from this repository and install the archive in your app:
-
 ```bash
-git clone https://github.com/Baseveo/baseveo-js.git && cd baseveo-js
-pnpm install && pnpm build && pnpm pack
-cd ../my-app && npm install ../baseveo-js/baseveo-baseveo-js-*.tgz
+npm install @baseveo/baseveo-js
 ```
-
-Once it is published, `npm install @baseveo/baseveo-js` is enough.
 
 ```ts
 import { createClient } from '@baseveo/baseveo-js';
@@ -30,9 +24,9 @@ The anon key can ship in an app. The `service_role` key bypasses RLS: server sid
 
 ## Versions
 
-The SDK has its own version number, separate from Baseveo's. SDK 1.x works with Baseveo 1.x: it only calls `/v1` routes, which stay compatible within a major version of Baseveo. A method that uses a feature added in a later Baseveo minor version says which version it needs. Each [release](https://github.com/Baseveo/baseveo-js/releases) names the Baseveo version its integration suite passed against.
+The SDK has its own version number, separate from Baseveo's. SDK 0.x follows Baseveo's 0.x versions, where a minor version can break compatibility: SDK 0.1 needs Baseveo v0.11.0 or later. SDK 1.x will work with Baseveo 1.x: it only calls `/v1` routes, which stay compatible within a major version of Baseveo. A method that uses a feature added in a later Baseveo minor version says which version it needs. Each [release](https://github.com/Baseveo/baseveo-js/releases) names the Baseveo version its integration suite passed against.
 
-Each package will be published from a tag by GitHub Actions, with [npm provenance](https://docs.npmjs.com/generating-provenance-statements): `npm audit signatures` checks that it was built from this repository. Pre-releases (`1.1.0-rc.1`) go to the `next` dist-tag; `npm install` keeps taking `latest`.
+Each package is published from a tag by GitHub Actions, with [npm provenance](https://docs.npmjs.com/generating-provenance-statements): `npm audit signatures` checks that it was built from this repository. Pre-releases (`1.1.0-rc.1`) go to the `next` dist-tag; `npm install` keeps taking `latest`.
 
 ## Results and errors
 
@@ -465,9 +459,9 @@ The `e2e` workflow tests the SDK checkout against the other repositories' `main`
    - it was merged through a pull request: `gh api repos/Baseveo/baseveo-js/commits/<sha>/pulls` lists it;
    - its checks on `main` passed: `gh api repos/Baseveo/baseveo-js/commits/<sha>/check-runs --jq '.check_runs[] | [.name, .conclusion]'`.
 
-   Obtain the [signed SDK qualification](https://github.com/Baseveo/.github/blob/main/RELEASE-QUALIFICATION.md) for the exact archive, source revision and platform integration target. Then `git tag -a v1.2.0 -m v1.2.0 <sha> && git push origin v1.2.0`.
+   From 1.0, first obtain the [signed SDK qualification](https://github.com/Baseveo/.github/blob/main/RELEASE-QUALIFICATION.md) for the exact archive, source revision and platform integration target. Then `git tag -a v1.2.0 -m v1.2.0 <sha> && git push origin v1.2.0`.
 
-3. `release.yml` checks that the tag matches `package.json`, runs `pnpm check` and the integration suite against the approved Baseveo version, verifies the packed archive and publishes that archive to npm from the `npm` environment, then creates the GitHub release. A published version never changes: if something is wrong, release the next one.
+3. `release.yml` checks that the tag matches `package.json`, runs `pnpm check` and the integration suite against the latest Baseveo release (from 1.0, the one named by the qualification), then waits for the approval of the `npm` environment, publishes the packed archive to npm and creates the GitHub release. A published version never changes: if something is wrong, release the next one.
 
 ## Planned work
 
