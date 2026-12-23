@@ -455,7 +455,7 @@ Run `pnpm test:e2e` in this checkout after `pnpm install`. The parent directory 
 
 The script builds the CLI and starts a disposable project with `start --source`. It applies the todos migration, adds the table to the Realtime publication and runs the integration suite with MFA and anonymous sign-in enabled. Skipped tests fail the run. An additional test checks that Bob receives only his own insert over WebSocket, then opens Studio in headless Chrome with Playwright, checks the Meta catalog request and reads both users' rows in the table editor. On exit the script removes the project's containers, volumes, local images and temporary files.
 
-The `e2e` workflow tests the SDK checkout against the other repositories' `main` revisions on SDK pushes to `main`, same-repository pull requests (except Dependabot), nightly at 03:37 UTC and on manual runs. The same workflow runs on internal pull requests in each of the other eight repositories, using the proposed merge for the caller. The job summary records the source revisions. See [the shared workflow instructions](https://github.com/Baseveo/.github#readme) for private repository access and rotation of `BASEVEO_SOURCE_READ_TOKEN`. The release workflow continues to test published artifacts separately.
+The `e2e` workflow tests the SDK checkout against the other repositories' `main` revisions on SDK pushes to `main`, pull requests, nightly at 03:37 UTC and on manual runs. The same workflow runs on pull requests in each of the other eight repositories, using the proposed merge for the caller. The job summary records the source revisions. The release workflow continues to test published artifacts separately.
 
 ## Releasing
 

@@ -42,12 +42,9 @@ jobs:
     needs: authorize
     permissions:
       contents: read
-      packages: read
     uses: $/.github/workflows/integration.yml
     with:
       version: ${{ needs.authorize.outputs.candidate }}
-    secrets:
-      BASEVEO_CLI_READ_TOKEN: ${{ secrets.BASEVEO_CLI_READ_TOKEN }}
 
   publish:
     needs: [authorize, integration]
