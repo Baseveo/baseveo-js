@@ -127,6 +127,8 @@ jobs:
           done
 
       - name: Run the integration suite
+        env:
+          BASEVEO_TEST_STACK_VERSION: ${{ steps.cli.outputs.version }}
         run: |
           set -a; . "$PROJECT/baseveo/.env"; set +a
           BASEVEO_URL=http://127.0.0.1:54400 \
