@@ -23,9 +23,6 @@ on:
         description: Baseveo version to test against (empty for the latest release)
         type: string
         required: false
-    secrets:
-      BASEVEO_CLI_READ_TOKEN:
-        required: false
     outputs:
       version:
         description: The Baseveo version the suite ran against
@@ -33,7 +30,6 @@ on:
 
 permissions:
   contents: read
-  packages: read
 
 jobs:
   integration:
@@ -60,14 +56,12 @@ jobs:
           cache: pnpm
       - run: pnpm install --frozen-lockfile
 
-      # While the repositories are private, the CLI's releases and the images need access to
-      # other repositories than this one: BASEVEO_CLI_READ_TOKEN reads baseveo-cli's releases,
-      # and each image's package settings grant this repository read access. Once the
-      # repositories and images are public, neither is needed.
+      # The CLI's releases and the images are public: no token but this workflow's own, and no
+      # registry login.
       - name: Download the CLI and check it against SHA256SUMS
         id: cli
         env:
-          GH_TOKEN: ${{ secrets.BASEVEO_CLI_READ_TOKEN || github.token }}
+          GH_TOKEN: ${{ github.token }}
           VERSION: ${{ inputs.version }}
         run: |
           if [ -z "$VERSION" ]; then
@@ -84,12 +78,6 @@ jobs:
           chmod +x baseveo
           echo "$RUNNER_TEMP/cli" >> "$GITHUB_PATH"
           echo "Baseveo version: \`$VERSION\`" >> "$GITHUB_STEP_SUMMARY"
-
-      - uses: docker/login-action@8aa5831fb8d48d8f76594c7ddde61ae58019f550 # v4.8.0
-        with:
-          registry: ghcr.io
-          username: ${{ github.actor }}
-          password: ${{ secrets.GITHUB_TOKEN }}
 
       # MFA and anonymous sign-in are off by default: they are turned on here so that their
       # tests run instead of being skipped. init draws a MFA_ENCRYPTION_KEY, which turns MFA on.
