@@ -32,8 +32,13 @@ const url = requiredVariable('BASEVEO_URL');
 const anonKey = requiredVariable('BASEVEO_ANON_KEY');
 const serviceRoleKey = requiredVariable('BASEVEO_SERVICE_ROLE_KEY');
 const password = 'correct horse battery';
-// The key is a bigint, which rest writes as a JSON string (Baseveo/baseveo-rest#17).
-const todo = z.object({ id: z.string(), owner: z.string(), title: z.string() });
+// Only the published v0.10.0 fixture predates the bigint contract in Baseveo/baseveo-rest#17.
+const legacyStack = process.env.BASEVEO_TEST_STACK_VERSION === 'v0.10.0';
+const todo = z.object({
+  id: legacyStack ? z.number().int().positive() : z.string(),
+  owner: z.string(),
+  title: z.string(),
+});
 
 async function signedUpClient(): Promise<BaseveoClient> {
   const client = realtimeClient(anonKey);
