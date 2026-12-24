@@ -7,7 +7,13 @@
 import { z } from 'zod';
 
 import type { AuthListener } from './auth.js';
-import { BaseveoError, detailsFrom, type ErrorDetails, type Result } from './http.js';
+import {
+  BaseveoError,
+  detailsFrom,
+  type ErrorDetails,
+  type Result,
+  type RequestOptions,
+} from './http.js';
 import {
   channelError,
   channelMessageSchemas,
@@ -61,7 +67,7 @@ export interface Subscription {
 
 /** What the client needs from the auth client: the current token and its changes. */
 export interface TokenSource {
-  accessToken(): Promise<Result<string | undefined>>;
+  accessToken(options?: RequestOptions): Promise<Result<string | undefined>>;
   onAuthStateChange(listener: AuthListener): () => void;
 }
 
@@ -335,10 +341,11 @@ export class RealtimeClient {
 
   /**
    * Sends the signed-in user's token, or an empty one once signed out. When the token cannot be
-   * renewed the connection is closed: it never goes on as anonymous instead.
+   * renewed the connection is closed: it never goes on as anonymous instead. The client's `timeout`
+   * is for calls: a slow renewal must not close the subscriptions.
    */
   async #sendToken(): Promise<boolean> {
-    const token = await this.#auth.accessToken();
+    const token = await this.#auth.accessToken({ timeout: Infinity });
     if (token.error !== null) {
       this.#failAll(token.error);
       return false;

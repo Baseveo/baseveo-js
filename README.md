@@ -30,7 +30,7 @@ Each package is published from a tag by GitHub Actions, with [npm provenance](ht
 
 ## Results and errors
 
-Each call returns `{ data, error }`, never both. Server or network errors do not throw: `error` is a `BaseveoError` with `status` (0 without a response), `code` (`invalid_grant`, `permission_denied`, `network_error`…), `message`, `details` and `requestId`.
+Each call returns `{ data, error }`, never both. Server or network errors do not throw: `error` is a `BaseveoError` with `status` (0 without a response), `code` (`invalid_grant`, `permission_denied`, `network_error`, `timeout`…), `message`, `details` and `requestId`.
 
 `requestId` is the ID the gateway gave the request (`X-Request-Id`); it finds the request in the logs, to attach to an `internal_error` report. It is absent when no response arrived.
 
@@ -49,6 +49,57 @@ if (error) {
   console.error(error.code, error.message);
 }
 ```
+
+## Cancelling and timeouts
+
+Every method that calls the server takes `signal` and `timeout` (milliseconds): in its options object, or as a last argument when it has none. Queries and function calls take `abortSignal(signal)` and `timeout(ms)`.
+
+```ts
+const controller = new AbortController();
+searchBox.addEventListener('input', () => controller.abort(), { once: true });
+const { data, error } = await baseveo
+  .from('todos')
+  .select()
+  .abortSignal(controller.signal)
+  .timeout(5000);
+if (error?.code === 'aborted') return; // cancelled: nothing to show
+
+await baseveo.auth.signInWithPassword({ email, password }, { timeout: 10_000 });
+await baseveo.storage.from('photos').download('alice/cat.jpg', { signal: controller.signal });
+```
+
+| `error.code`    | What happened                                                                 |
+| --------------- | ----------------------------------------------------------------------------- |
+| `aborted`       | the signal cancelled the call                                                 |
+| `timeout`       | no complete answer in time, or a signal made by `AbortSignal.timeout` expired |
+| `network_error` | the connection failed                                                         |
+
+The timeout covers the whole call, from the renewal of the session to the end of the answer's body. There is none by default; `createClient` sets one for every call that has none of its own:
+
+```ts
+const baseveo = createClient({
+  url,
+  apiKey,
+  timeout: 10_000,
+  transferTimeout: 5 * 60_000, // upload, uploadToSignedUrl and download, never bounded by `timeout`
+});
+await baseveo.rpc('close_month', { month: 12 }).timeout(Infinity); // no limit for this one
+```
+
+These three errors have `status` 0 and say nothing about what the server did: a write already sent may have been applied. The SDK never sends it again by itself. Read the state back, or make the write safe to repeat, with an id chosen by the application:
+
+```ts
+const todo = { id: crypto.randomUUID(), title: 'milk' };
+const save = () =>
+  baseveo.from('todos').upsert(todo, { onConflict: 'id', ignoreDuplicates: true }).timeout(5000);
+
+let { error } = await save();
+if (error?.status === 0) {
+  ({ error } = await save()); // adds nothing if the first one was applied
+}
+```
+
+An answer that arrives after the call has ended is ignored: a sign-in that timed out opens no session here, though the server may have opened one. The renewal of the session is shared by all calls, so cancelling a call only stops its own wait: the renewal goes on, without a timeout. `signOut` drops the local session even when cancelled. A `fetch` given to `createClient` receives the signal in its `init` and should obey it, to free the connection.
 
 ## Authentication
 
@@ -433,6 +484,12 @@ pnpm install && pnpm check
 ```
 
 Runs Prettier, ESLint, the type check, the unit tests (Vitest, without network) then the build.
+
+```bash
+pnpm test:browser
+```
+
+Builds the SDK, then checks in headless Chrome, against a local server that never finishes its answers, that cancelling a call closes its connection. `CHROME_PATH` names another browser than the installed Google Chrome.
 
 Integration tests against the `baseveo-infra` stack running locally. They require the `todos` table from `baseveo-rest/README.md` (`SELECT`, `INSERT`, `UPDATE`, `DELETE` privileges for `authenticated`), create test accounts on each run, a bucket they delete at the end, and join channels with random names. The second factor and anonymous sign-in tests are skipped if the stack does not have `MFA_ENCRYPTION_KEY` and `ANONYMOUS_SIGN_IN_ENABLED=true`:
 

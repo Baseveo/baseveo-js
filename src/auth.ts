@@ -9,7 +9,18 @@ import { AuthAdminClient } from './auth-admin.js';
 import { AuthMFAClient } from './auth-mfa.js';
 import { createCodeChallenge } from './auth-pkce.js';
 import { userSchema, type Metadata, type User } from './auth-user.js';
-import { BaseveoError, failure, parseWith, success, type Result, type Transport } from './http.js';
+import {
+  BaseveoError,
+  failure,
+  parseWith,
+  success,
+  interruption,
+  unlessInterrupted,
+  type Request,
+  type RequestOptions,
+  type Result,
+  type Transport,
+} from './http.js';
 
 const sessionSchema = z.object({
   access_token: z.string(),
@@ -199,7 +210,7 @@ export class AuthClient {
     this.#storageKey = storageKey;
     this.admin = new AuthAdminClient(transport);
     this.mfa = new AuthMFAClient(transport, {
-      getSession: () => this.getSession(),
+      getSession: (options) => this.getSession(options),
       adoptVerifiedSession: async (response) => {
         const session = parseWith(sessionSchema, response);
         if (session.error === null) {
@@ -227,7 +238,10 @@ export class AuthClient {
    * link or code of the email they receive, through `verifyOtp`. The answer is then the same
    * whether or not the address already had an account.
    */
-  async signUp(credentials: SignUpCredentials): Promise<Result<Session | null>> {
+  async signUp(
+    credentials: SignUpCredentials,
+    options: RequestOptions = {},
+  ): Promise<Result<Session | null>> {
     const response = await this.#transport.send({
       method: 'POST',
       path: '/auth/v1/signup',
@@ -237,6 +251,7 @@ export class AuthClient {
         data: credentials.data,
         redirect_to: credentials.redirectTo,
       },
+      limits: options,
     });
     if (response.error !== null) {
       return failure(response.error);
@@ -255,12 +270,20 @@ export class AuthClient {
    * that confirm a secure address change, `data` is `null`: no session opens until the other
    * address confirms too.
    */
-  async verifyOtp(params: VerifyOtpParams): Promise<Result<Session | null>> {
+  async verifyOtp(
+    params: VerifyOtpParams,
+    options: RequestOptions = {},
+  ): Promise<Result<Session | null>> {
     const body =
       'token' in params
         ? { type: params.type, token: params.token }
         : { type: params.type, email: params.email, code: params.code };
-    const response = await this.#transport.send({ method: 'POST', path: '/auth/v1/verify', body });
+    const response = await this.#transport.send({
+      method: 'POST',
+      path: '/auth/v1/verify',
+      body,
+      limits: options,
+    });
     if (response.error !== null) {
       return failure(response.error);
     }
@@ -278,11 +301,18 @@ export class AuthClient {
    * previous ones. The answer is the same whether or not an email is sent, so it reveals no
    * account.
    */
-  async resend(options: { email: string } & EmailRedirectOptions): Promise<Result<null>> {
-    return this.#requestEmail('/auth/v1/resend', {
-      email: options.email,
-      redirect_to: options.redirectTo,
-    });
+  async resend(
+    options: { email: string } & EmailRedirectOptions,
+    limits: RequestOptions = {},
+  ): Promise<Result<null>> {
+    return this.#requestEmail(
+      '/auth/v1/resend',
+      {
+        email: options.email,
+        redirect_to: options.redirectTo,
+      },
+      limits,
+    );
   }
 
   /**
@@ -292,9 +322,13 @@ export class AuthClient {
    */
   async resetPasswordForEmail(
     email: string,
-    options: EmailRedirectOptions = {},
+    options: EmailRedirectOptions & RequestOptions = {},
   ): Promise<Result<null>> {
-    return this.#requestEmail('/auth/v1/recover', { email, redirect_to: options.redirectTo });
+    return this.#requestEmail(
+      '/auth/v1/recover',
+      { email, redirect_to: options.redirectTo },
+      options,
+    );
   }
 
   /**
@@ -302,13 +336,20 @@ export class AuthClient {
    * opens a session without a password. The answer is the same whether or not the address has
    * an account.
    */
-  async signInWithOtp(credentials: SignInWithOtpCredentials): Promise<Result<null>> {
-    return this.#requestEmail('/auth/v1/otp', {
-      email: credentials.email,
-      create_user: credentials.createUser,
-      data: credentials.data,
-      redirect_to: credentials.redirectTo,
-    });
+  async signInWithOtp(
+    credentials: SignInWithOtpCredentials,
+    options: RequestOptions = {},
+  ): Promise<Result<null>> {
+    return this.#requestEmail(
+      '/auth/v1/otp',
+      {
+        email: credentials.email,
+        create_user: credentials.createUser,
+        data: credentials.data,
+        redirect_to: credentials.redirectTo,
+      },
+      options,
+    );
   }
 
   /**
@@ -317,16 +358,26 @@ export class AuthClient {
    * rows, by giving an address with `updateUser({ email })` and confirming it. Needs
    * `ANONYMOUS_SIGN_IN_ENABLED` on the server.
    */
-  async signInAnonymously(options: { data?: Metadata } = {}): Promise<Result<Session>> {
-    return this.#startSession('/auth/v1/anonymous', undefined, { data: options.data });
+  async signInAnonymously(
+    options: { data?: Metadata } & RequestOptions = {},
+  ): Promise<Result<Session>> {
+    return this.#startSession('/auth/v1/anonymous', undefined, { data: options.data }, options);
   }
 
   /** Signs in with email and password. */
-  async signInWithPassword(credentials: Credentials): Promise<Result<Session>> {
-    return this.#startSession('/auth/v1/token', 'password', {
-      email: credentials.email,
-      password: credentials.password,
-    });
+  async signInWithPassword(
+    credentials: Credentials,
+    options: RequestOptions = {},
+  ): Promise<Result<Session>> {
+    return this.#startSession(
+      '/auth/v1/token',
+      'password',
+      {
+        email: credentials.email,
+        password: credentials.password,
+      },
+      options,
+    );
   }
 
   /**
@@ -373,7 +424,13 @@ export class AuthClient {
    * verifier `signInWithOAuth` kept, for a session. The code works once and for 5 minutes. The
    * page should remove it from its URL afterwards.
    */
-  async exchangeCodeForSession(authCode: string): Promise<Result<Session>> {
+  async exchangeCodeForSession(
+    authCode: string,
+    options: RequestOptions = {},
+  ): Promise<Result<Session>> {
+    if (options.signal?.aborted === true) {
+      return failure(interruption(options.signal));
+    }
     const verifier =
       this.#storage === undefined
         ? this.#codeVerifier
@@ -393,32 +450,44 @@ export class AuthClient {
     } else {
       await this.#storage.removeItem(this.#codeVerifierKey());
     }
-    return this.#startSession('/auth/v1/token', 'pkce', {
-      auth_code: authCode,
-      code_verifier: verifier,
-    });
+    return this.#startSession(
+      '/auth/v1/token',
+      'pkce',
+      {
+        auth_code: authCode,
+        code_verifier: verifier,
+      },
+      options,
+    );
   }
 
   /**
    * Ends sessions on the server, this one by default. Unless `scope` is `others`, the local
-   * session is dropped even if the server cannot be reached, so the user is signed out of this
-   * device in every case.
+   * session is dropped even if the server cannot be reached or the call is cancelled, so the
+   * user is signed out of this device in every case.
    */
-  async signOut(options: { scope?: SignOutScope } = {}): Promise<Result<null>> {
+  async signOut(options: { scope?: SignOutScope } & RequestOptions = {}): Promise<Result<null>> {
     // A fresh token, because the server only revokes a session for a caller with a valid one.
-    const current = await this.getSession();
-    let error = current.error;
-    if (current.data !== null) {
-      const response = await this.#transport.send({
-        method: 'POST',
-        path: '/auth/v1/logout',
-        accessToken: current.data.access_token,
-        ...(options.scope === undefined
-          ? {}
-          : { query: new URLSearchParams({ scope: options.scope }) }),
-      });
-      error = response.error;
-    }
+    const { error } = await this.#transport.bounded<unknown>(
+      { limits: options },
+      async (limits) => {
+        const current = await this.getSession(limits);
+        if (current.error !== null || current.data === null) {
+          return current;
+        }
+        return this.#transport.send({
+          method: 'POST',
+          path: '/auth/v1/logout',
+          accessToken: current.data.access_token,
+          ...(options.scope === undefined
+            ? {}
+            : { query: new URLSearchParams({ scope: options.scope }) }),
+          limits,
+        });
+      },
+    );
+    // A cancelled call may not have read the stored session.
+    await this.#load();
     // A refused refresh has already signed the user out and told the listeners.
     if (options.scope !== 'others' && this.#session !== null) {
       await this.#replaceSession(null, 'SIGNED_OUT');
@@ -430,7 +499,13 @@ export class AuthClient {
    * Returns the current session, renewed first if its access token is about to expire.
    * `data` is `null` when nobody is signed in.
    */
-  async getSession(): Promise<Result<Session | null>> {
+  async getSession(options: RequestOptions = {}): Promise<Result<Session | null>> {
+    return this.#transport.bounded({ limits: options }, ({ signal }) =>
+      unlessInterrupted(signal, () => this.#currentSession()),
+    );
+  }
+
+  async #currentSession(): Promise<Result<Session | null>> {
     await this.#load();
     const session = this.#session;
     if (session === null) {
@@ -439,7 +514,7 @@ export class AuthClient {
     if (session.expires_at * 1000 - Date.now() > refreshMarginMilliseconds) {
       return success(session);
     }
-    return this.refreshSession();
+    return this.#sharedRefresh();
   }
 
   /**
@@ -447,8 +522,17 @@ export class AuthClient {
    * because the server has revoked the session. When another tab sharing the storage has
    * already renewed the session, its session is taken instead; when it has signed out, this
    * client signs out too.
+   *
+   * `options` bound how long this call waits, not the renewal itself, which other calls may be
+   * waiting for: it goes on, and the next call takes its result.
    */
-  async refreshSession(): Promise<Result<Session>> {
+  async refreshSession(options: RequestOptions = {}): Promise<Result<Session>> {
+    return this.#transport.bounded({ limits: options }, ({ signal }) =>
+      unlessInterrupted(signal, () => this.#sharedRefresh()),
+    );
+  }
+
+  async #sharedRefresh(): Promise<Result<Session>> {
     this.#refreshing ??= this.#acrossTabs(() => this.#refresh()).finally(() => {
       this.#refreshing = undefined;
     });
@@ -456,20 +540,14 @@ export class AuthClient {
   }
 
   /** Reads the signed-in user from the server, which also checks that the session is still valid. */
-  async getUser(): Promise<Result<User>> {
-    const session = await this.getSession();
-    if (session.error !== null) {
-      return failure(session.error);
-    }
-    if (session.data === null) {
-      return failure(new BaseveoError(401, 'not_signed_in', 'nobody is signed in'));
-    }
-    const response = await this.#transport.send({
+  async getUser(options: RequestOptions = {}): Promise<Result<User>> {
+    const response = await this.#sendAsUser(options, {
       method: 'GET',
       path: '/auth/v1/user',
-      accessToken: session.data.access_token,
     });
-    return response.error === null ? parseWith(userSchema, response.data) : failure(response.error);
+    return response.error === null
+      ? parseWith(userSchema, response.data.body)
+      : failure(response.error);
   }
 
   /**
@@ -477,18 +555,13 @@ export class AuthClient {
    * token carries `user_metadata` as it was when issued: call `refreshSession` for policies to
    * see new `data`. `options.redirectTo` is the page the link of an address change opens.
    */
-  async updateUser(update: UserUpdate, options: EmailRedirectOptions = {}): Promise<Result<User>> {
-    const session = await this.getSession();
-    if (session.error !== null) {
-      return failure(session.error);
-    }
-    if (session.data === null) {
-      return failure(new BaseveoError(401, 'not_signed_in', 'nobody is signed in'));
-    }
-    const response = await this.#transport.send({
+  async updateUser(
+    update: UserUpdate,
+    options: EmailRedirectOptions & RequestOptions = {},
+  ): Promise<Result<User>> {
+    const response = await this.#sendAsUser(options, {
       method: 'PUT',
       path: '/auth/v1/user',
-      accessToken: session.data.access_token,
       body: {
         email: update.email,
         password: update.password,
@@ -501,9 +574,9 @@ export class AuthClient {
     if (response.error !== null) {
       return failure(response.error);
     }
-    const user = parseWith(userSchema, response.data);
+    const user = parseWith(userSchema, response.data.body);
     // The session may have changed while the request ran: only the same one takes the new user.
-    if (user.error === null && this.#session?.access_token === session.data.access_token) {
+    if (user.error === null && this.#session?.access_token === response.data.accessToken) {
       await this.#replaceSession({ ...this.#session, user: user.data }, 'USER_UPDATED');
     }
     return user;
@@ -514,25 +587,21 @@ export class AuthClient {
    * when changing the password or the address without the current password. The code works
    * once, only from this session, and expires after 5 minutes.
    */
-  async reauthenticate(): Promise<Result<null>> {
-    const session = await this.getSession();
-    if (session.error !== null) {
-      return failure(session.error);
-    }
-    if (session.data === null) {
-      return failure(new BaseveoError(401, 'not_signed_in', 'nobody is signed in'));
-    }
-    const response = await this.#transport.send({
+  async reauthenticate(options: RequestOptions = {}): Promise<Result<null>> {
+    const response = await this.#sendAsUser(options, {
       method: 'POST',
       path: '/auth/v1/reauthenticate',
-      accessToken: session.data.access_token,
     });
     return response.error === null ? success(null) : failure(response.error);
   }
 
   /** Reads how the project lets users in; needs no session. */
-  async getSettings(): Promise<Result<Settings>> {
-    const response = await this.#transport.send({ method: 'GET', path: '/auth/v1/settings' });
+  async getSettings(options: RequestOptions = {}): Promise<Result<Settings>> {
+    const response = await this.#transport.send({
+      method: 'GET',
+      path: '/auth/v1/settings',
+      limits: options,
+    });
     return response.error === null
       ? parseWith(settingsSchema, response.data)
       : failure(response.error);
@@ -550,24 +619,47 @@ export class AuthClient {
    * Access token to send with a request, renewed if needed, or `undefined` when nobody is signed
    * in so that the request runs with the API key's role.
    */
-  async accessToken(): Promise<Result<string | undefined>> {
-    const session = await this.getSession();
+  async accessToken(options: RequestOptions = {}): Promise<Result<string | undefined>> {
+    const session = await this.getSession(options);
     if (session.error !== null) {
       return failure(session.error);
     }
     return success(session.data?.access_token);
   }
 
+  /** Sends request with the signed-in user's token; waiting for the token counts in limits. */
+  async #sendAsUser(
+    limits: RequestOptions,
+    request: Request,
+  ): Promise<Result<{ body: unknown; accessToken: string }>> {
+    return this.#transport.bounded({ limits }, async (shared) => {
+      const session = await this.getSession(shared);
+      if (session.error !== null) {
+        return failure(session.error);
+      }
+      if (session.data === null) {
+        return failure(new BaseveoError(401, 'not_signed_in', 'nobody is signed in'));
+      }
+      const accessToken = session.data.access_token;
+      const response = await this.#transport.send({ ...request, accessToken, limits: shared });
+      return response.error === null
+        ? success({ body: response.data, accessToken })
+        : failure(response.error);
+    });
+  }
+
   async #startSession(
     path: string,
     grantType: string | undefined,
     body: Record<string, unknown>,
+    limits: RequestOptions,
   ): Promise<Result<Session>> {
     const response = await this.#transport.send({
       method: 'POST',
       path,
       body,
       ...(grantType === undefined ? {} : { query: new URLSearchParams({ grant_type: grantType }) }),
+      limits,
     });
     if (response.error !== null) {
       return failure(response.error);
@@ -590,8 +682,12 @@ export class AuthClient {
   }
 
   /** Asks the server to send an email; it answers without a body. */
-  async #requestEmail(path: string, body: Record<string, unknown>): Promise<Result<null>> {
-    const response = await this.#transport.send({ method: 'POST', path, body });
+  async #requestEmail(
+    path: string,
+    body: Record<string, unknown>,
+    limits: RequestOptions,
+  ): Promise<Result<null>> {
+    const response = await this.#transport.send({ method: 'POST', path, body, limits });
     return response.error === null ? success(null) : failure(response.error);
   }
 
@@ -625,7 +721,16 @@ export class AuthClient {
       path: '/auth/v1/token',
       query: new URLSearchParams({ grant_type: 'refresh_token' }),
       body: { refresh_token: current.refresh_token },
+      // Never cut short, even by the client's timeout: other calls wait for it, and the server
+      // may have spent the refresh token already, which must not be sent twice.
+      limits: { timeout: Infinity },
     });
+    if (this.#session?.refresh_token !== current.refresh_token) {
+      // Signed out, or signed in again, while the renewal ran: its answer comes too late.
+      return this.#session === null
+        ? failure(new BaseveoError(401, 'not_signed_in', 'nobody is signed in'))
+        : success(this.#session);
+    }
     if (response.error !== null) {
       // Only a refusal ends the session: after a network error the refresh token is still good.
       if (response.error.code === 'invalid_grant') {

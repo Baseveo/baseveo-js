@@ -22,6 +22,8 @@ const clientOptionsSchema = z.object({
   url: z.url(),
   apiKey: z.string().min(1, 'apiKey must not be empty'),
   storageKey: z.string().min(1).optional(),
+  timeout: z.number().positive().optional(),
+  transferTimeout: z.number().positive().optional(),
 });
 
 /** Settings needed to reach a Baseveo project. */
@@ -34,7 +36,14 @@ export interface ClientOptions {
   storage?: SessionStorage;
   /** Key of the session in `storage`. Defaults to one per project host. */
   storageKey?: string;
-  /** `fetch` to use; the global one by default. */
+  /**
+   * The most a call may last, in milliseconds, unless it sets its own `timeout`. No limit by
+   * default. Calls that carry file contents follow `transferTimeout` instead.
+   */
+  timeout?: number;
+  /** The same for `upload`, `uploadToSignedUrl` and `download`, which depend on the file's size. */
+  transferTimeout?: number;
+  /** `fetch` to use; the global one by default. It should obey the `signal` it is given. */
   fetch?: Fetch;
   /**
    * Opens the realtime WebSocket with the headers it is given, which carry the API key. Required
@@ -99,10 +108,12 @@ export function createClient(options: ClientOptions): BaseveoClient {
     url: options.url,
     apiKey: options.apiKey,
     storageKey: options.storageKey,
+    timeout: options.timeout,
+    transferTimeout: options.transferTimeout,
   });
   const url = settings.url.replace(/\/+$/, '');
   const fetch: Fetch = options.fetch ?? ((input, init) => globalThis.fetch(input, init));
-  const transport = new Transport(url, settings.apiKey, fetch);
+  const transport = new Transport(url, settings.apiKey, fetch, settings);
   const auth = new AuthClient(
     transport,
     url,
@@ -110,17 +121,26 @@ export function createClient(options: ClientOptions): BaseveoClient {
     settings.storageKey ?? `baseveo-session-${new URL(url).host}`,
   );
 
-  /** Runs perform with the signed-in user's token, or with the API key's role when signed out. */
+  /**
+   * Runs perform with the signed-in user's token, or with the API key's role when signed out.
+   * Waiting for the token counts in the limits of the request.
+   */
   async function asCaller<T>(
     request: Request,
     perform: (request: Request) => Promise<Result<T>>,
   ): Promise<Result<T>> {
-    const token = await auth.accessToken();
-    if (token.error !== null) {
-      // Sending without the token would run the request as anonymous and hide the real cause.
-      return failure(token.error);
-    }
-    return perform(token.data === undefined ? request : { ...request, accessToken: token.data });
+    return transport.bounded(request, async (limits) => {
+      const token = await auth.accessToken(limits);
+      if (token.error !== null) {
+        // Sending without the token would run the request as anonymous and hide the real cause.
+        return failure(token.error);
+      }
+      return perform({
+        ...request,
+        limits,
+        ...(token.data === undefined ? {} : { accessToken: token.data }),
+      });
+    });
   }
   const sendAsCaller: Send = (request) => asCaller(request, (prepared) => transport.send(prepared));
   const sendRowsAsCaller: SendRows = (request) =>
