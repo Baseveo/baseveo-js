@@ -5,11 +5,11 @@
   "license": "Apache-2.0",
   "repository": {
     "type": "git",
-    "url": "git+https://github.com/Baseveo/baseveo-js.git"
+    "url": "git+https://github.com/baseveo/baseveo-js.git"
   },
-  "homepage": "https://github.com/Baseveo/baseveo-js#readme",
+  "homepage": "https://github.com/baseveo/baseveo-js#readme",
   "bugs": {
-    "url": "https://github.com/Baseveo/baseveo-js/issues"
+    "url": "https://github.com/baseveo/baseveo-js/issues"
   },
   "keywords": [
     "baseveo",
