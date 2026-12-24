@@ -156,7 +156,18 @@ jobs:
           TAG: ${{ github.ref_name }}
           BASEVEO_VERSION: ${{ needs.integration.outputs.version }}
         run: |
-          prerelease=
-          case "$TAG" in *-*) prerelease=--prerelease ;; esac
-          notes="Published on npm as \`@baseveo/baseveo-js@${TAG#v}\`. Integration suite passed against Baseveo $BASEVEO_VERSION."
-          gh release create "$TAG" --repo "$GITHUB_REPOSITORY" --verify-tag --generate-notes --notes "$notes" $prerelease
+          notes=$(mktemp)
+          {
+            echo "Published on npm as \`@baseveo/baseveo-js@${TAG#v}\`. Integration suite passed against Baseveo $BASEVEO_VERSION."
+            echo
+            gh api --method POST "repos/$GITHUB_REPOSITORY/releases/generate-notes" -f tag_name="$TAG" --jq .body
+          } > "$notes"
+          # The release already exists when the tag was created from GitHub's release form.
+          if gh release view "$TAG" --repo "$GITHUB_REPOSITORY" > /dev/null 2>&1; then
+            gh release edit "$TAG" --repo "$GITHUB_REPOSITORY" --notes-file "$notes"
+          else
+            prerelease=()
+            case "$TAG" in *-*) prerelease=(--prerelease) ;; esac
+            gh release create "$TAG" --repo "$GITHUB_REPOSITORY" --verify-tag --title "$TAG" \
+              --notes-file "$notes" "${prerelease[@]}"
+          fi
