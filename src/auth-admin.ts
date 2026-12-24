@@ -7,7 +7,15 @@ import { z } from 'zod';
 
 import type { EmailRedirectOptions } from './auth.js';
 import { userSchema, type Metadata, type User } from './auth-user.js';
-import { failure, parseWith, success, type Request, type Result, type Transport } from './http.js';
+import {
+  failure,
+  parseWith,
+  success,
+  type Request,
+  type RequestOptions,
+  type Result,
+  type Transport,
+} from './http.js';
 
 const userPageSchema = z.object({ users: z.array(userSchema), total: z.number() });
 
@@ -27,7 +35,7 @@ export type UserPage = z.output<typeof userPageSchema>;
 export type GeneratedLink = z.output<typeof generatedLinkSchema>;
 
 /** Which accounts to list. */
-export interface ListUsersOptions {
+export interface ListUsersOptions extends RequestOptions {
   /** 1-based, 1 by default. */
   page?: number;
   /** 50 by default, 1000 at most. */
@@ -86,25 +94,38 @@ export class AuthAdminClient {
     if (options.anonymous !== undefined) {
       query.set('anonymous', String(options.anonymous));
     }
-    return this.#send(userPageSchema, { method: 'GET', path: '/auth/v1/admin/users', query });
+    return this.#send(userPageSchema, {
+      method: 'GET',
+      path: '/auth/v1/admin/users',
+      query,
+      limits: options,
+    });
   }
 
   /** Creates an account under the same rules as sign-up, without opening a session. */
-  async createUser(credentials: { email: string; password: string }): Promise<Result<User>> {
+  async createUser(
+    credentials: { email: string; password: string },
+    options: RequestOptions = {},
+  ): Promise<Result<User>> {
     return this.#send(userSchema, {
       method: 'POST',
       path: '/auth/v1/admin/users',
       body: { email: credentials.email, password: credentials.password },
+      limits: options,
     });
   }
 
   /** Reads an account, softly deleted ones included. */
-  async getUserById(id: string): Promise<Result<User>> {
-    return this.#send(userSchema, { method: 'GET', path: userPath(id) });
+  async getUserById(id: string, options: RequestOptions = {}): Promise<Result<User>> {
+    return this.#send(userSchema, { method: 'GET', path: userPath(id), limits: options });
   }
 
   /** Changes the fields sent and leaves the others. */
-  async updateUserById(id: string, update: AdminUserUpdate): Promise<Result<User>> {
+  async updateUserById(
+    id: string,
+    update: AdminUserUpdate,
+    options: RequestOptions = {},
+  ): Promise<Result<User>> {
     return this.#send(userSchema, {
       method: 'PUT',
       path: userPath(id),
@@ -116,6 +137,7 @@ export class AuthAdminClient {
         app_metadata: update.appMetadata,
         ban_duration: update.banDuration,
       },
+      limits: options,
     });
   }
 
@@ -123,26 +145,37 @@ export class AuthAdminClient {
    * Deletes an account and ends its sessions. With `soft`, the row stays for the tables that
    * reference it: its address is freed and its password, metadata and identities are erased.
    */
-  async deleteUser(id: string, options: { soft?: boolean } = {}): Promise<Result<null>> {
+  async deleteUser(
+    id: string,
+    options: { soft?: boolean } & RequestOptions = {},
+  ): Promise<Result<null>> {
     const response = await this.#transport.send({
       method: 'DELETE',
       path: userPath(id),
       ...(options.soft === true ? { query: new URLSearchParams({ soft: 'true' }) } : {}),
+      limits: options,
     });
     return response.error === null ? success(null) : failure(response.error);
   }
 
   /** Removes a factor of a user who lost their device, once their identity is checked. */
-  async deleteFactor(parameters: { userId: string; factorId: string }): Promise<Result<null>> {
+  async deleteFactor(
+    parameters: { userId: string; factorId: string },
+    options: RequestOptions = {},
+  ): Promise<Result<null>> {
     const response = await this.#transport.send({
       method: 'DELETE',
       path: `${userPath(parameters.userId)}/factors/${encodeURIComponent(parameters.factorId)}`,
+      limits: options,
     });
     return response.error === null ? success(null) : failure(response.error);
   }
 
   /** Creates a link and its code without sending them; needs `SITE_URL` on the server. */
-  async generateLink(parameters: GenerateLinkParameters): Promise<Result<GeneratedLink>> {
+  async generateLink(
+    parameters: GenerateLinkParameters,
+    options: RequestOptions = {},
+  ): Promise<Result<GeneratedLink>> {
     return this.#send(generatedLinkSchema, {
       method: 'POST',
       path: '/auth/v1/admin/generate_link',
@@ -154,6 +187,7 @@ export class AuthAdminClient {
         data: 'data' in parameters ? parameters.data : undefined,
         redirect_to: parameters.redirectTo,
       },
+      limits: options,
     });
   }
 
@@ -164,12 +198,13 @@ export class AuthAdminClient {
    */
   async inviteUserByEmail(
     email: string,
-    options: { data?: Metadata } & EmailRedirectOptions = {},
+    options: { data?: Metadata } & EmailRedirectOptions & RequestOptions = {},
   ): Promise<Result<User>> {
     return this.#send(userSchema, {
       method: 'POST',
       path: '/auth/v1/invite',
       body: { email, data: options.data, redirect_to: options.redirectTo },
+      limits: options,
     });
   }
 

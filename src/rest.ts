@@ -13,6 +13,7 @@ import {
   parseWith,
   success,
   type Request,
+  type RequestOptions,
   type Result,
   type RowsReply,
 } from './http.js';
@@ -115,6 +116,7 @@ export class FilterBuilder<Row, Data> implements PromiseLike<QueryResult<Data>> 
   readonly #orders = new Map<string, string[]>();
   /** Why the request will not be sent, found while it was built. */
   #refused: BaseveoError | undefined;
+  readonly #limits: RequestOptions = {};
 
   constructor(
     target: Target,
@@ -350,6 +352,24 @@ export class FilterBuilder<Row, Data> implements PromiseLike<QueryResult<Data>> 
     return this.offset(from, options).limit(Math.max(to - from + 1, 0), options);
   }
 
+  /**
+   * Cancels the call when signal aborts: it then returns the error `aborted`. A write already
+   * sent may still have been applied.
+   */
+  abortSignal(signal: AbortSignal): this {
+    this.#limits.signal = signal;
+    return this;
+  }
+
+  /**
+   * Bounds the whole call, in milliseconds, in place of the client's `timeout`: it then returns
+   * the error `timeout`. A write already sent may still have been applied.
+   */
+  timeout(milliseconds: number): this {
+    this.#limits.timeout = milliseconds;
+    return this;
+  }
+
   /** Expects exactly one row and returns it as an object: no row or several are an error. */
   single(): PromiseLike<QueryResult<Row>> {
     return {
@@ -437,6 +457,7 @@ export class FilterBuilder<Row, Data> implements PromiseLike<QueryResult<Data>> 
       query: this.query,
       headers,
       ...(this.body === undefined ? {} : { body: this.body }),
+      limits: this.#limits,
     };
   }
 

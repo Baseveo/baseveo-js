@@ -42,6 +42,7 @@
   "scripts": {
     "build": "tsc -p tsconfig.build.json",
     "test": "vitest run",
+    "test:browser": "pnpm build && vitest run --config vitest.browser.config.ts",
     "test:e2e": "bash .github/e2e/run.sh",
     "test:integration": "vitest run --config vitest.integration.config.ts",
     "lint": "eslint .",

@@ -151,6 +151,72 @@ export function parseWith<T>(schema: z.ZodType<T>, data: unknown): Result<T> {
 
 const errorBodySchema = z.object({ error: z.string(), message: z.string() });
 
+/** How long a call may last, and what cancels it. Every method that calls the server takes them. */
+export interface RequestOptions {
+  /**
+   * Cancels the call, which then returns the error `aborted`. A signal made by
+   * `AbortSignal.timeout` gives `timeout`.
+   */
+  signal?: AbortSignal | undefined;
+  /**
+   * The most the whole call may last, in milliseconds, from the renewal of the session to the
+   * end of the answer; it then returns the error `timeout`. Takes the place of the client's
+   * `timeout` or `transferTimeout`; `Infinity` lifts it.
+   */
+  timeout?: number | undefined;
+}
+
+/** The timeouts of the calls that do not set their own; none when left out. */
+export interface DefaultTimeouts {
+  timeout?: number | undefined;
+  /** For the calls that carry file contents. */
+  transferTimeout?: number | undefined;
+}
+
+/** Longer delays overflow the timers of browsers and Node, which then fire at once. */
+const longestDelay = 2 ** 31 - 1;
+
+/** The error of a call that signal ended. */
+export function interruption(signal: AbortSignal): BaseveoError {
+  const reason: unknown = signal.reason;
+  if (reason instanceof BaseveoError) {
+    return reason;
+  }
+  return reason instanceof Error && reason.name === 'TimeoutError'
+    ? new BaseveoError(0, 'timeout', 'no complete answer before the signal timed out')
+    : new BaseveoError(0, 'aborted', 'the call was cancelled');
+}
+
+/**
+ * Returns the result of work, or the error of signal as soon as it aborts. Work then goes on
+ * unheard, so it may be shared with other callers. Nothing starts once signal has aborted.
+ */
+export async function unlessInterrupted<T>(
+  signal: AbortSignal | undefined,
+  work: () => Promise<Result<T>>,
+): Promise<Result<T>> {
+  if (signal === undefined) {
+    return work();
+  }
+  if (signal.aborted) {
+    return failure(interruption(signal));
+  }
+  let onAbort: (() => void) | undefined;
+  const interrupted = new Promise<Result<T>>((resolve) => {
+    onAbort = () => {
+      resolve(failure(interruption(signal)));
+    };
+    signal.addEventListener('abort', onAbort, { once: true });
+  });
+  try {
+    return await Promise.race([interrupted, work()]);
+  } finally {
+    if (onAbort !== undefined) {
+      signal.removeEventListener('abort', onAbort);
+    }
+  }
+}
+
 /** File contents sent as they are, with their media type. */
 export interface Upload {
   content: Blob | BufferSource | string;
@@ -178,6 +244,9 @@ export interface Request {
   headers?: Readonly<Record<string, string>>;
   /** User access token; the API key is used as bearer token without one. */
   accessToken?: string;
+  /** Set for file contents, whose default timeout is `transferTimeout`. */
+  transfer?: boolean;
+  limits?: RequestOptions;
 }
 
 /** Sends requests to the gateway of one project. */
@@ -185,11 +254,59 @@ export class Transport {
   readonly #url: string;
   readonly #apiKey: string;
   readonly #fetch: Fetch;
+  readonly #timeouts: DefaultTimeouts;
 
-  constructor(url: string, apiKey: string, fetch: Fetch) {
+  constructor(url: string, apiKey: string, fetch: Fetch, timeouts: DefaultTimeouts = {}) {
     this.#url = url;
     this.#apiKey = apiKey;
     this.#fetch = fetch;
+    this.#timeouts = timeouts;
+  }
+
+  /**
+   * Runs operation within the limits of request. Operation gives the limits it receives to every
+   * request and wait it is made of: they share one signal and one timeout.
+   */
+  async bounded<T>(
+    request: Pick<Request, 'limits' | 'transfer'>,
+    operation: (limits: RequestOptions) => Promise<Result<T>>,
+  ): Promise<Result<T>> {
+    const signal = request.limits?.signal;
+    const timeout =
+      request.limits?.timeout ??
+      (request.transfer === true ? this.#timeouts.transferTimeout : this.#timeouts.timeout) ??
+      Infinity;
+    if (!(timeout > 0)) {
+      return failure(
+        new BaseveoError(0, 'invalid_input', `timeout ${String(timeout)} is not above 0`),
+      );
+    }
+    if (signal?.aborted === true) {
+      return failure(interruption(signal));
+    }
+    if (timeout === Infinity) {
+      return operation({ signal, timeout });
+    }
+
+    const controller = new AbortController();
+    const forward = (): void => {
+      controller.abort(signal === undefined ? undefined : interruption(signal));
+    };
+    const timer = setTimeout(
+      () => {
+        controller.abort(
+          new BaseveoError(0, 'timeout', `no complete answer within ${String(timeout)} ms`),
+        );
+      },
+      Math.min(timeout, longestDelay),
+    );
+    signal?.addEventListener('abort', forward, { once: true });
+    try {
+      return await operation({ signal: controller.signal, timeout: Infinity });
+    } finally {
+      clearTimeout(timer);
+      signal?.removeEventListener('abort', forward);
+    }
   }
 
   /** Sends a request and returns its decoded JSON body, or `null` for an empty answer. */
@@ -243,9 +360,22 @@ export class Transport {
     return failure(errorFrom(response, parseJsonOrNull(content), content));
   }
 
-  /** Sends the request and reads the answer with `read`, turning a failed connection into an error. */
+  /**
+   * Sends the request, once, and reads the answer with `read`, turning a failed connection into
+   * an error. The limits of the request hold until the answer is read.
+   */
   async #exchange<Content>(
     request: Request,
+    read: (response: Response) => Promise<Content>,
+  ): Promise<Result<{ response: Response; content: Content }>> {
+    return this.bounded(request, ({ signal }) =>
+      unlessInterrupted(signal, () => this.#fetchAndRead(request, signal, read)),
+    );
+  }
+
+  async #fetchAndRead<Content>(
+    request: Request,
+    signal: AbortSignal | undefined,
     read: (response: Response) => Promise<Content>,
   ): Promise<Result<{ response: Response; content: Content }>> {
     const query = request.query?.toString() ?? '';
@@ -255,7 +385,11 @@ export class Transport {
       apikey: this.#apiKey,
       Authorization: `Bearer ${request.accessToken ?? this.#apiKey}`,
     };
-    const init: RequestInit = { method: request.method, headers };
+    const init: RequestInit = {
+      method: request.method,
+      headers,
+      ...(signal === undefined ? {} : { signal }),
+    };
     if (request.upload !== undefined) {
       headers['Content-Type'] = request.upload.contentType;
       init.body = request.upload.content;
@@ -266,6 +400,11 @@ export class Transport {
 
     try {
       const response = await this.#fetch(target, init);
+      if (signal?.aborted === true) {
+        // A fetch that ignores the signal answered too late: nobody reads the body.
+        await response.body?.cancel();
+        return failure(interruption(signal));
+      }
       return success({ response, content: await read(response) });
     } catch (error: unknown) {
       const reason = error instanceof Error ? error.message : String(error);

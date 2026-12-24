@@ -6,8 +6,9 @@ Baseveo's TypeScript client SDK. It only talks to the gateway (`baseveo-gateway`
 
 - `pnpm test`, `pnpm lint`, `pnpm typecheck`, `pnpm format`
 - `pnpm check`: everything, to run before handing in a change
+- `pnpm test:browser`: cancellation in Chrome, against a local server; `CHROME_PATH` for another Chromium
 - `pnpm test:integration`: against a running stack (`baseveo-infra`), variables in `README.md`
-- CI (`.github/workflows/check.yml`, on every push to `main` and every pull request): `pnpm check`
+- CI (`.github/workflows/check.yml`, on every push to `main` and every pull request): `pnpm check`, `pnpm test:browser`
 - End-to-end (`.github/workflows/e2e.yml`): `pnpm test:e2e` builds a disposable source stack, runs integration tests and checks Realtime and Studio in Chrome. See README for prerequisites and triggers.
 - Integration (`.github/workflows/integration.yml`, by hand or from `release.yml`): `pnpm test:integration` against a stack started by the published CLI of one Baseveo version, with MFA and anonymous sign-in on; a skipped test fails it; logs and results kept as an artifact
 - Release (`.github/workflows/release.yml`, on a `vX.Y.Z` tag that matches `package.json`): checks, integration suite against the latest Baseveo release, `npm publish` with provenance through trusted publishing (OIDC), in the `npm` environment (tags `v*.*.*` only) that the trusted publisher on npmjs.com names, then the GitHub release; only the `core` team can create a `v*` tag (ruleset `release tag creation`); procedure in `README.md`
@@ -16,7 +17,7 @@ Baseveo's TypeScript client SDK. It only talks to the gateway (`baseveo-gateway`
 
 ## Structure
 
-- `src/http.ts`: transport (`apikey` and `Authorization` headers, JSON or file body, JSON or Blob response), `BaseveoError` and its `details`, `Result` type
+- `src/http.ts`: transport (`apikey` and `Authorization` headers, JSON or file body, JSON or Blob response), `BaseveoError` and its `details`, `Result` type, `RequestOptions` (signal and timeout) and what applies them: `Transport.bounded`, `unlessInterrupted`
 - `src/auth.ts`: session, token refresh, storage
 - `src/rest.ts`: `QueryBuilder`, which writes `baseveo-rest`'s query syntax
 - `src/storage.ts`: buckets and files; paths are escaped segment by segment and `.` or `..` refused, which the URL parser would resolve
@@ -31,6 +32,8 @@ Baseveo's TypeScript client SDK. It only talks to the gateway (`baseveo-gateway`
 - A request (table or file) whose token could not be refreshed fails: it never goes out anonymously instead.
 - Realtime follows the same rule: if the token cannot be refreshed, the connection is closed and subscriptions fail.
 - Only one refresh in flight at a time, across the tabs that share a storage key too (Web Locks), and the stored session is read again before refreshing: the server revokes the session if a refresh token is used twice.
+- A refresh takes no signal and no timeout: a call only bounds its own wait for it. Its answer is dropped if the session changed meanwhile.
+- Every method that calls the server takes `RequestOptions` and passes them on; a method made of several requests runs them in one `Transport.bounded`. The SDK never sends a request twice by itself.
 
 ## Conventions
 

@@ -100,4 +100,10 @@ export {
   type PresenceEntry,
   type PresenceState,
 } from './realtime-channel.js';
-export { BaseveoError, type ErrorDetails, type Fetch, type Result } from './http.js';
+export {
+  BaseveoError,
+  type ErrorDetails,
+  type Fetch,
+  type RequestOptions,
+  type Result,
+} from './http.js';

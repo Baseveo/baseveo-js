@@ -11,6 +11,7 @@ import {
   parseWith,
   success,
   type Request,
+  type RequestOptions,
   type Result,
   type Upload,
 } from './http.js';
@@ -64,7 +65,7 @@ export type FileBody = Blob | BufferSource | string;
 export type Download = (request: Request) => Promise<Result<Blob>>;
 
 /** How a file is described when stored. */
-export interface FileOptions {
+export interface FileOptions extends RequestOptions {
   /** Media type; by default the Blob's own type, `text/plain` for a string, else binary. */
   contentType?: string;
   /** `Cache-Control` of public downloads, `max-age=3600` by default. */
@@ -80,7 +81,7 @@ export interface UploadOptions extends FileOptions {
 }
 
 /** Limits of a bucket. */
-export interface BucketOptions {
+export interface BucketOptions extends RequestOptions {
   public?: boolean;
   /** The largest file accepted, in bytes; `null` removes the limit. */
   fileSizeLimit?: number | null;
@@ -89,7 +90,7 @@ export interface BucketOptions {
 }
 
 /** Where `move` and `copy` put the file. */
-export interface TransferOptions {
+export interface TransferOptions extends RequestOptions {
   /** Another bucket; the same one by default. */
   destinationBucket?: string;
 }
@@ -105,7 +106,7 @@ export interface SignedUpload {
 }
 
 /** Options of a listing. */
-export interface ListOptions {
+export interface ListOptions extends RequestOptions {
   /** Keep the files whose path starts with it, such as `alice/`. */
   prefix?: string;
   /** At most this many files, 100 by default and 1000 at most. */
@@ -141,6 +142,7 @@ export class StorageClient {
         file_size_limit: options.fileSizeLimit ?? null,
         allowed_mime_types: options.allowedMimeTypes ?? null,
       },
+      limits: options,
     });
     return response.error === null
       ? parseWith(bucketSchema, response.data)
@@ -148,8 +150,8 @@ export class StorageClient {
   }
 
   /** Reads a bucket. */
-  async getBucket(id: string): Promise<Result<Bucket>> {
-    const response = await this.#send({ method: 'GET', path: bucketPath(id) });
+  async getBucket(id: string, options: RequestOptions = {}): Promise<Result<Bucket>> {
+    const response = await this.#send({ method: 'GET', path: bucketPath(id), limits: options });
     return response.error === null
       ? parseWith(bucketSchema, response.data)
       : failure(response.error);
@@ -165,6 +167,7 @@ export class StorageClient {
         file_size_limit: options.fileSizeLimit,
         allowed_mime_types: options.allowedMimeTypes,
       },
+      limits: options,
     });
     return response.error === null
       ? parseWith(bucketSchema, response.data)
@@ -175,24 +178,35 @@ export class StorageClient {
    * Deletes every file of the bucket the caller may delete, and says how many. Run it again
    * after a failure: what was deleted stays deleted.
    */
-  async emptyBucket(id: string): Promise<Result<{ deleted: number }>> {
-    const response = await this.#send({ method: 'POST', path: `${bucketPath(id)}/empty` });
+  async emptyBucket(
+    id: string,
+    options: RequestOptions = {},
+  ): Promise<Result<{ deleted: number }>> {
+    const response = await this.#send({
+      method: 'POST',
+      path: `${bucketPath(id)}/empty`,
+      limits: options,
+    });
     return response.error === null
       ? parseWith(z.object({ deleted: z.number() }), response.data)
       : failure(response.error);
   }
 
   /** Lists the buckets. */
-  async listBuckets(): Promise<Result<Bucket[]>> {
-    const response = await this.#send({ method: 'GET', path: '/storage/v1/bucket' });
+  async listBuckets(options: RequestOptions = {}): Promise<Result<Bucket[]>> {
+    const response = await this.#send({
+      method: 'GET',
+      path: '/storage/v1/bucket',
+      limits: options,
+    });
     return response.error === null
       ? parseWith(z.array(bucketSchema), response.data)
       : failure(response.error);
   }
 
   /** Deletes an empty bucket. Needs the service role key by default. */
-  async deleteBucket(id: string): Promise<Result<null>> {
-    const response = await this.#send({ method: 'DELETE', path: bucketPath(id) });
+  async deleteBucket(id: string, options: RequestOptions = {}): Promise<Result<null>> {
+    const response = await this.#send({ method: 'DELETE', path: bucketPath(id), limits: options });
     return response.error === null ? success(null) : failure(response.error);
   }
 }
@@ -225,10 +239,12 @@ export class BucketClient {
       method: 'POST',
       path: location.data,
       upload: uploadOf(body, options),
+      transfer: true,
       headers: {
         ...fileHeaders(options),
         ...(options.upsert === true ? { 'X-Upsert': 'true' } : {}),
       },
+      limits: options,
     });
     return response.error === null
       ? parseWith(storedObjectSchema, response.data)
@@ -236,12 +252,12 @@ export class BucketClient {
   }
 
   /** Describes the file at `path` without downloading it. */
-  async info(path: string): Promise<Result<StoredObject>> {
+  async info(path: string, options: RequestOptions = {}): Promise<Result<StoredObject>> {
     const location = this.#location('info', path);
     if (location.error !== null) {
       return failure(location.error);
     }
-    const response = await this.#send({ method: 'GET', path: location.data });
+    const response = await this.#send({ method: 'GET', path: location.data, limits: options });
     return response.error === null
       ? parseWith(storedObjectSchema, response.data)
       : failure(response.error);
@@ -276,7 +292,7 @@ export class BucketClient {
   async createSignedUrl(
     path: string,
     expiresIn: number,
-    options: { download?: boolean | string } = {},
+    options: { download?: boolean | string } & RequestOptions = {},
   ): Promise<Result<{ signedUrl: string }>> {
     const location = this.#location('sign', path);
     if (location.error !== null) {
@@ -286,6 +302,7 @@ export class BucketClient {
       method: 'POST',
       path: location.data,
       body: { expires_in: expiresIn },
+      limits: options,
     });
     if (response.error !== null) {
       return failure(response.error);
@@ -297,11 +314,16 @@ export class BucketClient {
   }
 
   /** Links to several files at once; a file the caller cannot read gets an `error` instead. */
-  async createSignedUrls(paths: string[], expiresIn: number): Promise<Result<SignedUrlEntry[]>> {
+  async createSignedUrls(
+    paths: string[],
+    expiresIn: number,
+    options: RequestOptions = {},
+  ): Promise<Result<SignedUrlEntry[]>> {
     const response = await this.#send({
       method: 'POST',
       path: `/storage/v1/sign/${encodeURIComponent(this.#bucket)}`,
       body: { names: paths, expires_in: expiresIn },
+      limits: options,
     });
     if (response.error !== null) {
       return failure(response.error);
@@ -326,7 +348,7 @@ export class BucketClient {
    */
   async createSignedUploadUrl(
     path: string,
-    options: { upsert?: boolean } = {},
+    options: { upsert?: boolean } & RequestOptions = {},
   ): Promise<Result<SignedUpload>> {
     const location = this.#location('upload/sign', path);
     if (location.error !== null) {
@@ -336,6 +358,7 @@ export class BucketClient {
       method: 'POST',
       path: location.data,
       body: { upsert: options.upsert ?? false },
+      limits: options,
     });
     if (response.error !== null) {
       return failure(response.error);
@@ -366,7 +389,9 @@ export class BucketClient {
       path: location.data,
       query: new URLSearchParams({ token }),
       upload: uploadOf(body, options),
+      transfer: true,
       headers: fileHeaders(options),
+      limits: options,
     });
     return response.error === null
       ? parseWith(storedObjectSchema, response.data)
@@ -374,26 +399,30 @@ export class BucketClient {
   }
 
   /** Reads the file at `path`. */
-  async download(path: string): Promise<Result<Blob>> {
+  async download(path: string, options: RequestOptions = {}): Promise<Result<Blob>> {
     const location = this.#location('object', path);
     if (location.error !== null) {
       return failure(location.error);
     }
-    return this.#download({ method: 'GET', path: location.data });
+    return this.#download({ method: 'GET', path: location.data, transfer: true, limits: options });
   }
 
   /**
    * Deletes the file at `path` and returns its description. Given up to 1000 paths, deletes
    * those the caller may delete and returns theirs; the others are left without an error.
    */
-  async remove(path: string): Promise<Result<StoredObject>>;
-  async remove(paths: string[]): Promise<Result<StoredObject[]>>;
-  async remove(target: string | string[]): Promise<Result<StoredObject | StoredObject[]>> {
+  async remove(path: string, options?: RequestOptions): Promise<Result<StoredObject>>;
+  async remove(paths: string[], options?: RequestOptions): Promise<Result<StoredObject[]>>;
+  async remove(
+    target: string | string[],
+    options: RequestOptions = {},
+  ): Promise<Result<StoredObject | StoredObject[]>> {
     if (Array.isArray(target)) {
       const response = await this.#send({
         method: 'DELETE',
         path: `/storage/v1/object/${encodeURIComponent(this.#bucket)}`,
         body: { names: target },
+        limits: options,
       });
       return response.error === null
         ? parseWith(z.array(storedObjectSchema), response.data)
@@ -403,7 +432,7 @@ export class BucketClient {
     if (location.error !== null) {
       return failure(location.error);
     }
-    const response = await this.#send({ method: 'DELETE', path: location.data });
+    const response = await this.#send({ method: 'DELETE', path: location.data, limits: options });
     return response.error === null
       ? parseWith(storedObjectSchema, response.data)
       : failure(response.error);
@@ -425,6 +454,7 @@ export class BucketClient {
       method: 'GET',
       path: `/storage/v1/list/${encodeURIComponent(this.#bucket)}`,
       query,
+      limits: options,
     });
     return response.error === null
       ? parseWith(z.array(storedObjectSchema), response.data)
@@ -459,6 +489,7 @@ export class BucketClient {
           ? {}
           : { to_bucket: options.destinationBucket }),
       },
+      limits: options,
     });
     return response.error === null
       ? parseWith(storedObjectSchema, response.data)

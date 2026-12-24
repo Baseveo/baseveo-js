@@ -6,7 +6,16 @@
 import { z } from 'zod';
 
 import type { Factor } from './auth-user.js';
-import { BaseveoError, failure, parseWith, success, type Result, type Transport } from './http.js';
+import {
+  BaseveoError,
+  failure,
+  parseWith,
+  success,
+  type Request,
+  type RequestOptions,
+  type Result,
+  type Transport,
+} from './http.js';
 
 /** The assurance level of a session: `aal1` after a first factor, `aal2` after a TOTP code. */
 export type AssuranceLevel = 'aal1' | 'aal2';
@@ -83,7 +92,7 @@ export interface AssuranceLevels {
 /** What the MFA client needs from the session it works on. */
 export interface SessionAccess<SessionType> {
   /** The current session, renewed if needed, or `null` when nobody is signed in. */
-  getSession(): Promise<Result<SessionType | null>>;
+  getSession(options: RequestOptions): Promise<Result<SessionType | null>>;
   /** Replaces the session after a verification raised it. */
   adoptVerifiedSession(response: unknown): Promise<Result<SessionType>>;
   /** Removes a factor from the kept copy of the user. */
@@ -111,16 +120,11 @@ export class AuthMFAClient<SessionType extends SessionShape> {
    * factor, this needs an `aal2` session.
    */
   async enroll(
-    options: { friendlyName?: string; issuer?: string } = {},
+    options: { friendlyName?: string; issuer?: string } & RequestOptions = {},
   ): Promise<Result<Enrolment>> {
-    const token = await this.#accessToken();
-    if (token.error !== null) {
-      return failure(token.error);
-    }
-    const response = await this.#transport.send({
+    const response = await this.#sendAsUser(options, {
       method: 'POST',
       path: '/auth/v1/factors',
-      accessToken: token.data,
       body: { factor_type: 'totp', friendly_name: options.friendlyName, issuer: options.issuer },
     });
     return response.error === null
@@ -129,15 +133,13 @@ export class AuthMFAClient<SessionType extends SessionShape> {
   }
 
   /** Opens a challenge for a factor, to verify within five minutes in this session. */
-  async challenge(options: { factorId: string }): Promise<Result<Challenge>> {
-    const token = await this.#accessToken();
-    if (token.error !== null) {
-      return failure(token.error);
-    }
-    const response = await this.#transport.send({
+  async challenge(
+    options: { factorId: string },
+    limits: RequestOptions = {},
+  ): Promise<Result<Challenge>> {
+    const response = await this.#sendAsUser(limits, {
       method: 'POST',
       path: `${factorPath(options.factorId)}/challenge`,
-      accessToken: token.data,
     });
     return response.error === null
       ? parseWith(challengeSchema, response.data)
@@ -148,19 +150,17 @@ export class AuthMFAClient<SessionType extends SessionShape> {
    * Checks the code of the authenticator app. A right code verifies the factor, raises the
    * session to `aal2` and replaces the kept session.
    */
-  async verify(options: {
-    factorId: string;
-    challengeId: string;
-    code: string;
-  }): Promise<Result<SessionType>> {
-    const token = await this.#accessToken();
-    if (token.error !== null) {
-      return failure(token.error);
-    }
-    const response = await this.#transport.send({
+  async verify(
+    options: {
+      factorId: string;
+      challengeId: string;
+      code: string;
+    },
+    limits: RequestOptions = {},
+  ): Promise<Result<SessionType>> {
+    const response = await this.#sendAsUser(limits, {
       method: 'POST',
       path: `${factorPath(options.factorId)}/verify`,
-      accessToken: token.data,
       body: { challenge_id: options.challengeId, code: options.code },
     });
     return response.error === null
@@ -169,27 +169,27 @@ export class AuthMFAClient<SessionType extends SessionShape> {
   }
 
   /** Opens a challenge and verifies the code in one call. */
-  async challengeAndVerify(options: {
-    factorId: string;
-    code: string;
-  }): Promise<Result<SessionType>> {
-    const challenge = await this.challenge({ factorId: options.factorId });
-    if (challenge.error !== null) {
-      return failure(challenge.error);
-    }
-    return this.verify({ ...options, challengeId: challenge.data.id });
+  async challengeAndVerify(
+    options: { factorId: string; code: string },
+    limits: RequestOptions = {},
+  ): Promise<Result<SessionType>> {
+    return this.#transport.bounded({ limits }, async (shared) => {
+      const challenge = await this.challenge({ factorId: options.factorId }, shared);
+      if (challenge.error !== null) {
+        return failure(challenge.error);
+      }
+      return this.verify({ ...options, challengeId: challenge.data.id }, shared);
+    });
   }
 
   /** Removes a factor. Once the user has a verified factor, this needs an `aal2` session. */
-  async unenroll(options: { factorId: string }): Promise<Result<null>> {
-    const token = await this.#accessToken();
-    if (token.error !== null) {
-      return failure(token.error);
-    }
-    const response = await this.#transport.send({
+  async unenroll(
+    options: { factorId: string },
+    limits: RequestOptions = {},
+  ): Promise<Result<null>> {
+    const response = await this.#sendAsUser(limits, {
       method: 'DELETE',
       path: factorPath(options.factorId),
-      accessToken: token.data,
     });
     if (response.error !== null) {
       return failure(response.error);
@@ -202,15 +202,10 @@ export class AuthMFAClient<SessionType extends SessionShape> {
    * Generates ten new recovery codes, shown only now, which replace the previous ones. Needs a
    * verified factor (`no_verified_factor` otherwise) and an `aal2` session.
    */
-  async generateRecoveryCodes(): Promise<Result<RecoveryCodes>> {
-    const token = await this.#accessToken();
-    if (token.error !== null) {
-      return failure(token.error);
-    }
-    const response = await this.#transport.send({
+  async generateRecoveryCodes(options: RequestOptions = {}): Promise<Result<RecoveryCodes>> {
+    const response = await this.#sendAsUser(options, {
       method: 'POST',
       path: recoveryCodesPath,
-      accessToken: token.data,
     });
     return response.error === null
       ? parseWith(recoveryCodesSchema, response.data)
@@ -218,15 +213,10 @@ export class AuthMFAClient<SessionType extends SessionShape> {
   }
 
   /** Tells how many recovery codes remain unused, to suggest new ones when few are left. */
-  async getRecoveryCodesStatus(): Promise<Result<RecoveryCodesStatus>> {
-    const token = await this.#accessToken();
-    if (token.error !== null) {
-      return failure(token.error);
-    }
-    const response = await this.#transport.send({
+  async getRecoveryCodesStatus(options: RequestOptions = {}): Promise<Result<RecoveryCodesStatus>> {
+    const response = await this.#sendAsUser(options, {
       method: 'GET',
       path: recoveryCodesPath,
-      accessToken: token.data,
     });
     return response.error === null
       ? parseWith(recoveryCodesStatusSchema, response.data)
@@ -238,15 +228,13 @@ export class AuthMFAClient<SessionType extends SessionShape> {
    * their device. A right code raises the session to `aal2` and replaces the kept session: the
    * user can then remove the lost factor and enroll a new one.
    */
-  async verifyRecoveryCode(options: { code: string }): Promise<Result<SessionType>> {
-    const token = await this.#accessToken();
-    if (token.error !== null) {
-      return failure(token.error);
-    }
-    const response = await this.#transport.send({
+  async verifyRecoveryCode(
+    options: { code: string },
+    limits: RequestOptions = {},
+  ): Promise<Result<SessionType>> {
+    const response = await this.#sendAsUser(limits, {
       method: 'POST',
       path: `${recoveryCodesPath}/verify`,
-      accessToken: token.data,
       body: { code: options.code },
     });
     return response.error === null
@@ -255,8 +243,8 @@ export class AuthMFAClient<SessionType extends SessionShape> {
   }
 
   /** Lists the user's factors as the kept session knows them, without a network call. */
-  async listFactors(): Promise<Result<FactorList>> {
-    const session = await this.#session.getSession();
+  async listFactors(options: RequestOptions = {}): Promise<Result<FactorList>> {
+    const session = await this.#session.getSession(options);
     if (session.error !== null) {
       return failure(session.error);
     }
@@ -270,10 +258,12 @@ export class AuthMFAClient<SessionType extends SessionShape> {
 
   /**
    * Reads the level of the session and the level a code would give, from the access token and
-   * the user's factors, without a network call.
+   * the user's factors, without a network call unless the session must be renewed.
    */
-  async getAuthenticatorAssuranceLevel(): Promise<Result<AssuranceLevels>> {
-    const session = await this.#session.getSession();
+  async getAuthenticatorAssuranceLevel(
+    options: RequestOptions = {},
+  ): Promise<Result<AssuranceLevels>> {
+    const session = await this.#session.getSession(options);
     if (session.error !== null) {
       return failure(session.error);
     }
@@ -298,15 +288,22 @@ export class AuthMFAClient<SessionType extends SessionShape> {
     });
   }
 
-  async #accessToken(): Promise<Result<string>> {
-    const session = await this.#session.getSession();
-    if (session.error !== null) {
-      return failure(session.error);
-    }
-    if (session.data === null) {
-      return failure(new BaseveoError(401, 'not_signed_in', 'nobody is signed in'));
-    }
-    return success(session.data.access_token);
+  /** Sends request with the signed-in user's token; waiting for the token counts in limits. */
+  async #sendAsUser(limits: RequestOptions, request: Request): Promise<Result<unknown>> {
+    return this.#transport.bounded({ limits }, async (shared) => {
+      const session = await this.#session.getSession(shared);
+      if (session.error !== null) {
+        return failure(session.error);
+      }
+      if (session.data === null) {
+        return failure(new BaseveoError(401, 'not_signed_in', 'nobody is signed in'));
+      }
+      return this.#transport.send({
+        ...request,
+        accessToken: session.data.access_token,
+        limits: shared,
+      });
+    });
   }
 }
 
