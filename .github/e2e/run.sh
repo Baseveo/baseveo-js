@@ -96,10 +96,12 @@ if grep -q '^ *SSR_APPLICATION_KEYS:' "$compose"; then
     # shellcheck disable=SC2086 # one argument per package
     npm install --ignore-scripts --no-audit --no-fund --save-exact "$consumer"/baseveo-*.tgz $versions > /dev/null
     ./node_modules/.bin/tsc -p .
-    APPLICATION_ORIGIN=http://localhost:54410 PORT=54410 node dist/main.js &
+    # Below 32768: Linux gives the ports from there up to 60999 to outgoing connections, which can
+    # already hold a fixed port of that range.
+    APPLICATION_ORIGIN=http://localhost:14410 PORT=14410 node dist/main.js &
     server=$!
     trap 'kill "$server"' EXIT
-    node "$OLDPWD/.github/e2e/visit.mjs" http://localhost:54410
+    node "$OLDPWD/.github/e2e/visit.mjs" http://localhost:14410
   )
   pnpm test:ssr
 fi
