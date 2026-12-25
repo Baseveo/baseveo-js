@@ -200,8 +200,10 @@ if (studio) {
       const row = page.getByRole('row').filter({ hasText: '9007199254740993' });
       await row.getByRole('button', { name: 'Edit' }).click();
       await page.getByLabel(/^amount/).fill('19.90');
-      await page.getByRole('button', { name: 'Save' }).click();
-      await page.getByRole('button', { name: 'Add row' }).waitFor({ state: 'visible' });
+      await page.getByRole('button', { name: 'Keep changes' }).click();
+      const pending = page.getByRole('group', { name: 'Unsaved changes' });
+      await pending.getByRole('button', { name: 'Save changes' }).click();
+      await pending.waitFor({ state: 'hidden' });
 
       const { data } = await admin
         .from('payments')
