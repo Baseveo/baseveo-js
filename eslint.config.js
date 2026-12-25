@@ -17,6 +17,13 @@ export default defineConfig(
     },
   },
   {
+    // With the sources of the SDK, not its build: example/tsconfig.json is for the packed packages.
+    files: ['packages/ssr/**/*.ts'],
+    languageOptions: {
+      parserOptions: { projectService: false, project: 'packages/ssr/tsconfig.json' },
+    },
+  },
+  {
     // Config files are plain JavaScript outside the TypeScript project.
     files: ['**/*.js'],
     extends: [tseslint.configs.disableTypeChecked],
