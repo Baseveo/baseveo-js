@@ -18,6 +18,7 @@ import {
   type BroadcastMessage,
   type ChannelStatus,
   type RealtimeChannel,
+  type ListPageOptions,
 } from './index.js';
 import { openNodeSocket } from './test-support/node-socket.js';
 
@@ -469,6 +470,52 @@ describe('storage against a running stack', () => {
     expect(uploaded.data?.size).toBe(7);
     expect(await downloaded.data?.text()).toBe('bonjour');
     expect(listed.data?.map((object) => object.name)).toEqual(['docs/hello.txt']);
+  });
+
+  it('searches and sorts files page by page', async () => {
+    const files = service.storage.from(bucket);
+    const contents = {
+      'pages/a.txt': '333',
+      'pages/Été.txt': '1',
+      'pages/été 100%.txt': '22',
+      'pages/ete.txt': '4444',
+      'pages/sub/ÉTÉ.txt': '22',
+    };
+    for (const [path, body] of Object.entries(contents)) {
+      expect((await files.upload(path, body)).error).toBeNull();
+    }
+    const read = async (options: ListPageOptions) => {
+      const names: string[] = [];
+      let after: string | null = null;
+      do {
+        const { data, error } = await files.listPage({ prefix: 'pages/', ...options, after });
+        expect(error).toBeNull();
+        names.push(...(data?.objects ?? []).map((object) => object.name));
+        after = data?.next_after ?? null;
+      } while (after !== null);
+      return names;
+    };
+
+    const bySize = await read({ sort: 'size', order: 'desc', limit: 1 });
+    const found = await read({ search: 'été', sort: 'size', limit: 2 });
+    const literal = await read({ search: '0%' });
+    const byName = await read({ limit: 2 });
+    const plain = await files.list({ prefix: 'pages/' });
+    const refused = await files.listPage({ after: 'wrong' });
+
+    // The two files of 2 bytes go by name, whose order is the database's.
+    const twins = byName.filter((name) => contents[name as keyof typeof contents] === '22');
+    expect(twins).toHaveLength(2);
+    expect(bySize).toEqual([
+      'pages/ete.txt',
+      'pages/a.txt',
+      ...[...twins].reverse(),
+      'pages/Été.txt',
+    ]);
+    expect(found).toEqual(['pages/Été.txt', ...twins]);
+    expect(literal).toEqual(['pages/été 100%.txt']);
+    expect(byName).toEqual(plain.data?.map((object) => object.name));
+    expect(refused.error?.details).toMatchObject({ reason: 'invalid_cursor' });
   });
 
   it('serves files of a public bucket from their public URL without a key', async () => {

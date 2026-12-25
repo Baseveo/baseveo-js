@@ -41,6 +41,12 @@ const storedObjectSchema = z.object({
   updated_at: z.string(),
 });
 
+const filePageSchema = z.object({
+  objects: z.array(storedObjectSchema),
+  /** What `after` takes to read the next page; `null` on the last one. */
+  next_after: z.string().nullable(),
+});
+
 const signedUrlSchema = z.object({ signed_url: z.string() });
 
 const signedUrlsSchema = z.array(
@@ -57,6 +63,9 @@ export type Bucket = z.output<typeof bucketSchema>;
 
 /** The description of a stored file. */
 export type StoredObject = z.output<typeof storedObjectSchema>;
+
+/** A page of files, and where the next one starts. */
+export type FilePage = z.output<typeof filePageSchema>;
 
 /** File contents to upload. */
 export type FileBody = Blob | BufferSource | string;
@@ -112,6 +121,31 @@ export interface ListOptions extends RequestOptions {
   /** At most this many files, 100 by default and 1000 at most. */
   limit?: number;
   offset?: number;
+}
+
+/** What files are sorted by. */
+export type FileSort = 'name' | 'size' | 'created_at' | 'updated_at';
+
+/** Options of a page of files. */
+export interface ListPageOptions extends RequestOptions {
+  /** Keep the files whose path starts with it, such as `alice/`. */
+  prefix?: string;
+  /**
+   * Keep the files whose path holds this text after the `prefix`. Every character is literal;
+   * case does not count, accents do.
+   */
+  search?: string;
+  /** `name` by default. Files with the same size or date go by name. */
+  sort?: FileSort;
+  /** `asc` by default. */
+  order?: 'asc' | 'desc';
+  /** At most this many files, 100 by default and 1000 at most. */
+  limit?: number;
+  /**
+   * The `next_after` of the previous page, read with the same `prefix`, `search`, `sort` and
+   * `order`. `null` or nothing for the first page.
+   */
+  after?: string | null;
 }
 
 /** Manages buckets and opens one of them. */
@@ -458,6 +492,30 @@ export class BucketClient {
     });
     return response.error === null
       ? parseWith(z.array(storedObjectSchema), response.data)
+      : failure(response.error);
+  }
+
+  /**
+   * Searches and sorts the files the caller may see, page by page. A file is neither repeated
+   * nor skipped because others come or go between two pages; one whose own sort value changes may be.
+   */
+  async listPage(options: ListPageOptions = {}): Promise<Result<FilePage>> {
+    // Always sent: without any of the page's own parameters, the server answers with an array.
+    const query = new URLSearchParams({ sort: options.sort ?? 'name' });
+    for (const name of ['prefix', 'search', 'order', 'limit', 'after'] as const) {
+      const value = options[name];
+      if (value !== undefined && value !== null) {
+        query.set(name, String(value));
+      }
+    }
+    const response = await this.#send({
+      method: 'GET',
+      path: `/storage/v1/list/${encodeURIComponent(this.#bucket)}`,
+      query,
+      limits: options,
+    });
+    return response.error === null
+      ? parseWith(filePageSchema, response.data)
       : failure(response.error);
   }
 

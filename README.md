@@ -417,6 +417,33 @@ await photos.remove(['alice/copy.jpg', 'alice/other.jpg']); // up to 1000
 const { data: url } = baseveo.storage.from('logos').getPublicUrl('logo.svg'); // public bucket, no key
 ```
 
+### Searching and sorting files
+
+`listPage` searches in a folder, sorts, and reads page by page:
+
+```ts
+let after: string | null = null;
+do {
+  const { data: page, error } = await photos.listPage({
+    prefix: 'alice/',
+    search: 'été', // in the rest of the path
+    sort: 'size', // or name (default), created_at, updated_at
+    order: 'desc',
+    limit: 50, // 100 by default, 1000 at most
+    after,
+  });
+  if (error) break;
+  show(page.objects);
+  after = page.next_after; // null on the last page
+} while (after !== null);
+```
+
+The search is literal (`%` and `*` are ordinary characters); case does not count, accents do. Keep the same `prefix`, `search`, `sort` and `order` from one page to the next, or `after` is refused (`invalid_input`, `details.reason` `invalid_cursor`). A file whose size or date changes meanwhile may appear twice or not at all when sorting by it. There is no total. A server whose storage service does not have these pages yet gives `invalid_response`.
+
+`list` stays as it was: an array by name, with `offset`.
+
+### Uploads and paths
+
 The type sent is the `Blob`'s, `text/plain` for text, binary otherwise; `contentType` overrides it. A path with an empty, `.` or `..` segment is refused before anything is sent (`invalid_input`). `download` on `getPublicUrl` and `createSignedUrl` makes the browser save the file, under the given name if there is one.
 
 ### Signed URLs
