@@ -42,6 +42,9 @@ if [[ -d "$sources/baseveo-functions" ]] && cli functions --help > /dev/null 2>&
     mkdir -p "$project/baseveo/functions/_shared/sdk"
     cp -R .github/e2e/functions/. "$project/baseveo/functions"
     cp dist/*.js "$project/baseveo/functions/_shared/sdk"
+  elif [[ -n "${CI:-}" ]]; then
+    echo "This machine must be able to isolate edge functions: see above." >&2
+    exit 1
   else
     echo "The tests of edge functions are left out: see above." >&2
   fi
