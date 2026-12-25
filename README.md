@@ -340,7 +340,7 @@ const { data, count } = await baseveo
 
 ## Edge functions
 
-An edge function is TypeScript that runs on the project's server, with its secrets: a payment, an email. `baseveo functions` of the CLI deploys them, and the [contract](https://github.com/Baseveo/baseveo-docs/blob/main/functions.md) says what they can do. Needs Baseveo v0.14 or later.
+An edge function is TypeScript that runs on the project's server, with its secrets: a payment, an email. `baseveo functions` of the CLI deploys them, and the [contract](https://github.com/Baseveo/baseveo-functions/blob/main/functions.md) says what they can do. Needs Baseveo v0.14 or later.
 
 ```ts
 const { data, error } = await baseveo.functions.invoke('send-invite', { body: { to: 'bob' } });
