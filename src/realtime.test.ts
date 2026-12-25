@@ -442,6 +442,53 @@ describe('server messages', () => {
     });
   });
 
+  it('open a new connection with a new token when the session changed meanwhile', async () => {
+    const server = fakeServer();
+    const auth = fakeAuth(success('old-token'));
+    const onStatus = vi.fn<(status: SubscriptionStatus) => void>();
+    const realtime = new RealtimeClient(url, 'key', auth, server.openSocket);
+    realtime.subscribe({ table: 'notes' }, { onChange: vi.fn(), onStatus });
+    await opened(server);
+    auth.answer = success('new-token');
+
+    server.push({
+      type: 'error',
+      code: 'invalid_token',
+      reason: 'session_ended',
+      message: 'the session ended',
+    });
+    expect(server.closedByClient).toBe(1);
+    server.current().close();
+    vi.advanceTimersByTime(1_000);
+    server.sent.length = 0;
+    await opened(server);
+
+    expect(server.urls).toHaveLength(2);
+    expect(server.sent[0]).toEqual({ type: 'auth', access_token: 'new-token' });
+    expect(onStatus).not.toHaveBeenCalledWith(expect.objectContaining({ status: 'error' }));
+  });
+
+  it('never use a token that arrives after its connection closed', async () => {
+    const server = fakeServer();
+    const auth = fakeAuth(success('unused'));
+    const answers: ((token: Result<string | undefined>) => void)[] = [];
+    auth.accessToken = () => new Promise((resolve) => answers.push(resolve));
+    const onStatus = vi.fn<(status: SubscriptionStatus) => void>();
+    const realtime = new RealtimeClient(url, 'key', auth, server.openSocket);
+    realtime.subscribe({ table: 'notes' }, { onChange: vi.fn(), onStatus });
+    server.current().open();
+    server.current().close();
+    vi.advanceTimersByTime(1_000);
+    server.current().open();
+
+    answers[0]?.(failure(new BaseveoError(401, 'invalid_session', 'over')));
+    answers[1]?.(success('current'));
+    await opened(server);
+
+    expect(server.sent[0]).toEqual({ type: 'auth', access_token: 'current' });
+    expect(onStatus).not.toHaveBeenCalledWith(expect.objectContaining({ status: 'error' }));
+  });
+
   it('tell every subscription about missed changes', async () => {
     const server = fakeServer();
     const onStatus = vi.fn<(status: SubscriptionStatus) => void>();

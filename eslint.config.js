@@ -5,7 +5,7 @@ import tseslint from 'typescript-eslint';
 export default defineConfig(
   // The e2e consumer is compiled by .github/e2e/run.sh against the packed SDK and a schema that
   // only exists there, so its imports do not resolve here.
-  { ignores: ['dist', 'coverage', '.github/e2e/consumer'] },
+  { ignores: ['**/dist', 'coverage', '.github/e2e/consumer'] },
   {
     files: ['**/*.{js,ts}'],
     extends: [js.configs.recommended, tseslint.configs.strictTypeChecked],

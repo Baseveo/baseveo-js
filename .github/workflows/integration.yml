@@ -88,7 +88,10 @@ jobs:
           grep -q 'anonymous_sign_in: true' "$PROJECT/baseveo/config.yaml"
           grep -Eq '^MFA_ENCRYPTION_KEY=.+' "$PROJECT/baseveo/.env"
           baseveo --workdir "$PROJECT" migration new todos
-          cp .github/integration/todos.sql "$PROJECT"/baseveo/migrations/*_todos.sql
+          cat .github/integration/todos.sql .github/e2e/realtime.sql > "$PROJECT"/baseveo/migrations/*_todos.sql
+          # For the tests of @baseveo/ssr: a second application, and the address that links open.
+          printf 'SSR_APPLICATION_KEYS=other:%s\nSITE_URL=http://localhost:3000\n' "$(openssl rand -hex 32)" \
+            >> "$PROJECT/baseveo/.env"
 
       - name: Start the stack and apply the migrations
         run: |
@@ -123,6 +126,21 @@ jobs:
           BASEVEO_ANON_KEY="$ANON_KEY" \
           BASEVEO_SERVICE_ROLE_KEY="$SERVICE_ROLE_KEY" \
             pnpm test:integration --reporter=default --reporter=json --outputFile.json="$RUNNER_TEMP/results/integration.json"
+
+      # Baseveo v0.13.0 is the first version with sessions for server-rendered applications.
+      - name: Run the integration suite of @baseveo/ssr
+        run: |
+          set -a; . "$PROJECT/baseveo/.env"; set +a
+          if ! grep -q '^ *SSR_APPLICATION_KEYS:' "$PROJECT/baseveo/.temp/docker-compose.yml"; then
+            echo "::notice::Baseveo $BASEVEO_VERSION has no application sessions: @baseveo/ssr was not tested"
+            exit 0
+          fi
+          BASEVEO_URL=http://127.0.0.1:54400 \
+          BASEVEO_ANON_KEY="$ANON_KEY" \
+          BASEVEO_SERVICE_ROLE_KEY="$SERVICE_ROLE_KEY" \
+          BASEVEO_APPLICATION_KEY="$SSR_APPLICATION_KEY" \
+          BASEVEO_OTHER_APPLICATION_KEY="${SSR_APPLICATION_KEYS#other:}" \
+            pnpm test:ssr
 
       # Every feature the suite tests is turned on above, so a skipped test means the stack is
       # not configured as expected: fail rather than pass with less coverage.

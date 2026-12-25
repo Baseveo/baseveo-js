@@ -52,7 +52,7 @@ const recoveryCodesStatusSchema = z.object({
   created_at: z.string().nullable(),
 });
 
-const authenticationMethodSchema = z.object({ method: z.string(), timestamp: z.number() });
+export const authenticationMethodSchema = z.object({ method: z.string(), timestamp: z.number() });
 
 const tokenClaimsSchema = z.object({
   aal: z.enum(['aal1', 'aal2']).optional(),

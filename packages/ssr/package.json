@@ -1,0 +1,48 @@
+{
+  "name": "@baseveo/ssr",
+  "version": "0.3.0",
+  "description": "Baseveo sessions for server-rendered applications",
+  "license": "Apache-2.0",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/baseveo/baseveo-js.git",
+    "directory": "packages/ssr"
+  },
+  "homepage": "https://github.com/baseveo/baseveo-js/tree/main/packages/ssr#readme",
+  "bugs": {
+    "url": "https://github.com/baseveo/baseveo-js/issues"
+  },
+  "keywords": [
+    "baseveo",
+    "ssr",
+    "session",
+    "auth",
+    "postgres"
+  ],
+  "type": "module",
+  "main": "./dist/index.js",
+  "types": "./dist/index.d.ts",
+  "exports": {
+    ".": {
+      "types": "./dist/index.d.ts",
+      "import": "./dist/index.js"
+    }
+  },
+  "files": [
+    "dist"
+  ],
+  "engines": {
+    "node": ">=22"
+  },
+  "publishConfig": {
+    "access": "public",
+    "provenance": true
+  },
+  "scripts": {
+    "build": "tsc -p tsconfig.build.json"
+  },
+  "dependencies": {
+    "@baseveo/baseveo-js": "workspace:*",
+    "zod": "^4.6.7"
+  }
+}

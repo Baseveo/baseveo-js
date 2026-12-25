@@ -8,6 +8,7 @@ import { z } from 'zod';
 import { AuthClient, type SessionStorage } from './auth.js';
 import { failure, Transport, type Fetch, type Request, type Result } from './http.js';
 import { anyRowSchema, FilterBuilder, QueryBuilder, type Send, type SendRows } from './rest.js';
+import { RealtimeTokenRoute } from './realtime-token.js';
 import { RealtimeClient, type OpenSocket } from './realtime.js';
 import {
   callFunction,
@@ -24,6 +25,7 @@ const clientOptionsSchema = z.object({
   storageKey: z.string().min(1).optional(),
   timeout: z.number().positive().optional(),
   transferTimeout: z.number().positive().optional(),
+  realtimeTokenUrl: z.string().min(1).optional(),
 });
 
 /** Settings needed to reach a Baseveo project. */
@@ -51,6 +53,12 @@ export interface ClientOptions {
    * in a URL. Without it, in a browser, the global `WebSocket` takes the key in the URL.
    */
   openSocket?: OpenSocket;
+  /**
+   * For the pages of an application that keeps its sessions on its server with `@baseveo/ssr`:
+   * the route of that application, such as `/realtime-token`, that gives realtime its tokens.
+   * Realtime then follows the session of the server's cookie instead of this client's `auth`.
+   */
+  realtimeTokenUrl?: string;
 }
 
 /** Tables and functions of one exposed schema. */
@@ -110,6 +118,7 @@ export function createClient(options: ClientOptions): BaseveoClient {
     storageKey: options.storageKey,
     timeout: options.timeout,
     transferTimeout: options.transferTimeout,
+    realtimeTokenUrl: options.realtimeTokenUrl,
   });
   const url = settings.url.replace(/\/+$/, '');
   const fetch: Fetch = options.fetch ?? ((input, init) => globalThis.fetch(input, init));
@@ -209,6 +218,10 @@ export function createClient(options: ClientOptions): BaseveoClient {
     return { from, rpc };
   }
 
+  const realtimeTokens =
+    settings.realtimeTokenUrl === undefined
+      ? auth
+      : new RealtimeTokenRoute(settings.realtimeTokenUrl, fetch);
   const defaultSchema = schemaClient(undefined);
   return {
     url,
@@ -216,7 +229,7 @@ export function createClient(options: ClientOptions): BaseveoClient {
     ...defaultSchema,
     schema: schemaClient,
     storage: new StorageClient(url, sendAsCaller, downloadAsCaller),
-    realtime: new RealtimeClient(url, settings.apiKey, auth, options.openSocket),
+    realtime: new RealtimeClient(url, settings.apiKey, realtimeTokens, options.openSocket),
   };
 }
 

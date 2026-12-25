@@ -107,4 +107,37 @@ describe('realtime', () => {
 
     expect(headers).toEqual([{ apikey: 'service-role-key' }]);
   });
+
+  it('takes its tokens from the application when realtimeTokenUrl names a route', async () => {
+    const asked: string[] = [];
+    const sent: unknown[] = [];
+    let open = (): void => undefined;
+    const client = createClient({
+      url: 'https://demo.example.test',
+      apiKey: 'anon-key',
+      realtimeTokenUrl: '/realtime-token',
+      fetch: (input) => {
+        asked.push(input);
+        return Promise.resolve(
+          Response.json({ token: 'realtime-only', expires_at: '2100-01-01T00:00:00Z' }),
+        );
+      },
+      openSocket: (_url, handlers) => {
+        open = () => {
+          handlers.open();
+        };
+        return { send: (data) => sent.push(JSON.parse(data)), close: vi.fn() };
+      },
+    });
+
+    client.realtime.subscribe({ table: 'notes' }, { onChange: vi.fn() });
+    open();
+    await vi.waitFor(() => {
+      expect(sent).toHaveLength(2);
+    });
+    client.realtime.disconnect();
+
+    expect(asked).toEqual(['/realtime-token']);
+    expect(sent[0]).toEqual({ type: 'auth', access_token: 'realtime-only' });
+  });
 });

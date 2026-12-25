@@ -2,6 +2,8 @@
 
 Baseveo's TypeScript client SDK, `@baseveo/baseveo-js`. It talks to a project's gateway: authentication (`/auth/v1`), tables (`/rest/v1`), files (`/storage/v1`) and realtime (`/realtime/v1`).
 
+For an application that renders pages on its own server, such as Next.js, Nuxt, SvelteKit or TanStack Start, this repository also holds [`@baseveo/ssr`](packages/ssr/README.md), which keeps sessions in a protected cookie.
+
 Part of [Baseveo](https://github.com/Baseveo), an open source backend-as-a-service platform.
 
 ## Getting started
@@ -435,6 +437,16 @@ A single WebSocket connection, opened on the first subscription and closed after
 
 The table must be in the `baseveo_realtime` publication (see `baseveo-realtime/README.md`).
 
+### In the pages of a server-rendered application
+
+With [`@baseveo/ssr`](packages/ssr/README.md), the page holds no session: its application's server gives it tokens that only realtime accepts. Name the route that does:
+
+```ts
+const baseveo = createClient({ url, apiKey: anonKey, realtimeTokenUrl: '/realtime-token' });
+```
+
+The client calls it with `POST` when it connects, and again before the token expires. When the server cannot answer, it asks again after 1 second, then up to 30. When the server refuses, as for an ended session, subscriptions fail with that error. When it answers `null`, for a visitor who is not signed in, they run with the `anon` role.
+
 ### Outside a browser
 
 On a server (Node.js, Deno, Bun), realtime needs an `openSocket` that sets the headers it is given: they carry the API key. A browser's `WebSocket` cannot set headers, so there the key goes in the URL, which is fine for the anon key, the only one a browser should hold. Outside a browser the key may be the `service_role` key, and URLs end up in the access logs of proxies and CDNs, so the SDK never puts it there: without `openSocket`, subscriptions fail with `websocket_headers_required` and channels close with it, before any connection is made. With the [`ws`](https://github.com/websockets/ws) package:
@@ -498,11 +510,15 @@ set -a; . ../baseveo-infra/compose/.env; set +a
 BASEVEO_URL=http://localhost:8000 BASEVEO_ANON_KEY="$ANON_KEY" BASEVEO_SERVICE_ROLE_KEY="$SERVICE_ROLE_KEY" pnpm test:integration
 ```
 
-The `integration` workflow runs the same suite in CI against published artifacts only: the CLI of one Baseveo release, checked against its `SHA256SUMS`, starts the images of that version with second factors and anonymous sign-in turned on, and creates the `todos` table with a migration (`.github/integration/todos.sql`). A skipped test fails the run, since every feature is turned on. The stack's logs and the test results are kept as the run's artifact for 30 days. It runs before every SDK release and is started by hand for a Baseveo release candidate (Actions, integration, Run workflow, with the version such as `v1.0.0-rc.1`).
+`pnpm test:ssr` runs the tests of `@baseveo/ssr` against such a stack, with two applications in `SSR_APPLICATION_KEYS`; the variables are listed in `packages/ssr/src/stack.integration.test.ts`.
+
+The `integration` workflow runs the same suites in CI against published artifacts only: the CLI of one Baseveo release, checked against its `SHA256SUMS`, starts the images of that version with second factors and anonymous sign-in turned on, and creates the `todos` table with a migration (`.github/integration/todos.sql`). A skipped test fails the run, since every feature is turned on. The stack's logs and the test results are kept as the run's artifact for 30 days. It runs before every SDK release and is started by hand for a Baseveo release candidate (Actions, integration, Run workflow, with the version such as `v1.0.0-rc.1`).
 
 ### End-to-end tests from source
 
 Run `pnpm test:e2e` in this checkout after `pnpm install`. The parent directory must also contain `baseveo-cli`, `baseveo-studio`, and the six service repositories (gateway, auth, rest, realtime, storage and meta). To use another source directory, run `pnpm test:e2e /path/to/sources`. Install Go as specified in the CLI's `go.mod`, Docker with Compose, OpenSSL and Google Chrome. Leave loopback ports 54400–54402 free.
+
+It also installs both packed packages in an empty project, compiles the example application of `@baseveo/ssr` there, and uses it over HTTP.
 
 The script builds the CLI and starts a disposable project with `start --source`. It applies the todos migration, adds the table to the Realtime publication and runs the integration suite with MFA and anonymous sign-in enabled. Skipped tests fail the run. An additional test checks that Bob receives only his own insert over WebSocket, then opens Studio in headless Chrome with Playwright, checks the Meta catalog request and reads both users' rows in the table editor. On exit the script removes the project's containers, volumes, local images and temporary files.
 
@@ -510,7 +526,9 @@ The `e2e` workflow tests the SDK checkout against the other repositories' `main`
 
 ## Releasing
 
-1. Set `version` in `package.json` to the new version (`1.2.0`, or `1.2.0-rc.1` for a pre-release) in a pull request, and merge it.
+The SDK and `@baseveo/ssr` have the same version and are published together, from one tag. `@baseveo/ssr` depends on exactly that version of the SDK.
+
+1. Set `version` in `package.json` and in `packages/ssr/package.json` to the new version (`1.2.0`, or `1.2.0-rc.1` for a pre-release) in a pull request, and merge it.
 2. A member of the `core` team, the only one allowed to create a `v*` tag, tags the merge commit after checking it:
    - it is on `main`: `git fetch origin && git merge-base --is-ancestor <sha> origin/main`. This proves nothing else, since `core` can push to `main` without a pull request;
    - it was merged through a pull request: `gh api repos/Baseveo/baseveo-js/commits/<sha>/pulls` lists it;
@@ -518,7 +536,9 @@ The `e2e` workflow tests the SDK checkout against the other repositories' `main`
 
    From 1.0, first obtain the [signed SDK qualification](https://github.com/Baseveo/.github/blob/main/RELEASE-QUALIFICATION.md) for the exact archive, source revision and platform integration target. Then `git tag -a v1.2.0 -m v1.2.0 <sha> && git push origin v1.2.0`. GitHub's release form can create the tag too, on `main` while `<sha>` is its last commit: the workflow then fills in the notes.
 
-3. `release.yml` checks that the tag matches `package.json`, runs `pnpm check` and the integration suite against the latest Baseveo release (from 1.0, the one named by the qualification), then waits for the approval of the `npm` environment, publishes the packed archive to npm and creates the GitHub release. A published version never changes: if something is wrong, release the next one.
+3. `release.yml` checks that the tag matches both `package.json`, runs `pnpm check` and the integration suite against the latest Baseveo release (from 1.0, the one named by the qualification), then waits for the approval of the `npm` environment, publishes the packed archives to npm, the SDK first, and creates the GitHub release. A published version never changes: if something is wrong, release the next one. If only one package was published, run the failed job again: it publishes what is missing.
+
+npm accepts a trusted publisher only for a package that exists. The first version of a new package therefore needs a granular token limited to the `@baseveo` scope, saved as the secret `NPM_TOKEN` of the `npm` environment. Once it is published, set its trusted publisher on npmjs.com (repository `baseveo/baseveo-js`, workflow `release.yml`, environment `npm`), then delete the secret and revoke the token.
 
 ## Planned work
 
