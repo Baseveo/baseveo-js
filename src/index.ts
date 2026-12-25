@@ -81,6 +81,14 @@ export {
   type UploadOptions,
 } from './storage.js';
 export {
+  FunctionsClient,
+  type EnqueueOptions,
+  type FunctionBody,
+  type FunctionExecution,
+  type InvokeOptions,
+  type QueuedCall,
+} from './functions.js';
+export {
   RealtimeClient,
   type Change,
   type OpenSocket,
@@ -103,6 +111,7 @@ export {
 } from './realtime-channel.js';
 export {
   BaseveoError,
+  FunctionError,
   type ErrorDetails,
   type Fetch,
   type RequestOptions,

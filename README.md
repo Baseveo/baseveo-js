@@ -315,7 +315,7 @@ const todo = z.object({ id: z.string(), title: z.string() }); // id is a bigint:
 const { data } = await baseveo.from('todos', todo).select('id,title'); // data: { id: string; title: string }[] | null
 ```
 
-## Functions
+## Postgres functions
 
 ```ts
 const { data } = await baseveo.rpc('add_todo', { title: 'milk' }); // data: unknown
@@ -337,6 +337,63 @@ const { data, count } = await baseveo
   .order('id', { ascending: false })
   .range(0, 9);
 ```
+
+## Edge functions
+
+An edge function is TypeScript that runs on the project's server, with its secrets: a payment, an email. `baseveo functions` of the CLI deploys them, and the [contract](https://github.com/Baseveo/baseveo-docs/blob/main/functions.md) says what they can do. Needs Baseveo v0.14 or later.
+
+```ts
+const { data, error } = await baseveo.functions.invoke('send-invite', { body: { to: 'bob' } });
+const { data: total } = await baseveo.functions.invoke('total', z.object({ total: z.number() })); // checked and typed
+```
+
+- The call carries the session of the signed-in user, renewed if needed. If it cannot be renewed, the call fails: it never goes out without its user. The SDK never sends a call twice.
+- `method` is `POST` by default. `path`, `query` and `headers` complete the request. In a browser, the project must allow your own headers in `CORS_ALLOWED_HEADERS`.
+- A string, a `Blob`, a form or bytes are sent as they are, any other `body` as JSON.
+- The answer is read after its `Content-Type`: decoded JSON, a string for text, a `Blob` for anything else, `null` when it is empty.
+- The project stops a call after 150 seconds at most. With a default `timeout`, give long functions their own.
+
+When the function answers with an error status, `error` is a `FunctionError`, whose `body` is the answer. Any other error comes from the platform:
+
+```ts
+if (error instanceof FunctionError) {
+  console.log(error.status, error.body); // what the function answered
+} else if (error?.code === 'function_busy') {
+  // The function did not start: the call can be made again.
+}
+```
+
+After `function_timeout`, `function_crashed`, `network_error` or `timeout`, the function may have done part of its work.
+
+`stream` returns the `Response` as soon as it starts, for server-sent events or a long text. `timeout` covers the wait for that start; `signal` also stops the reading, and the function:
+
+```ts
+const { data: response } = await baseveo.functions.stream('chat', { body: { question }, signal });
+for await (const part of response?.body?.pipeThrough(new TextDecoderStream()) ?? []) {
+  show(part);
+}
+```
+
+`enqueue` asks for a call that nobody waits for. It runs at most once, as the user who asked, and only that user sees what became of it:
+
+```ts
+const { data: call } = await baseveo.functions.enqueue('report', { body: { month: 3 } });
+const { data: state } = await baseveo.functions.execution(call.id); // status: queued, running, succeeded or failed
+```
+
+With the service role key, on a server, `runAt` takes a date up to 30 days ahead.
+
+Inside a function, `accessToken` makes a client that acts as the caller, whose rights and row-level security apply:
+
+```ts
+const caller = createClient({
+  url: Deno.env.get('BASEVEO_URL')!,
+  apiKey: Deno.env.get('BASEVEO_ANON_KEY')!,
+  accessToken: request.headers.get('Authorization')?.replace('Bearer ', ''),
+});
+```
+
+Create it for each call: a global variable stays for the next one, which may be another user's.
 
 ## Files
 
@@ -516,7 +573,7 @@ The `integration` workflow runs the same suites in CI against published artifact
 
 ### End-to-end tests from source
 
-Run `pnpm test:e2e` in this checkout after `pnpm install`. The parent directory must also contain `baseveo-cli`, `baseveo-studio`, and the six service repositories (gateway, auth, rest, realtime, storage and meta). To use another source directory, run `pnpm test:e2e /path/to/sources`. Install Go as specified in the CLI's `go.mod`, Docker with Compose, OpenSSL and Google Chrome. Leave loopback ports 54400–54402 free.
+Run `pnpm test:e2e` in this checkout after `pnpm install`. The parent directory must also contain `baseveo-cli`, `baseveo-studio`, and the six service repositories (gateway, auth, rest, realtime, storage and meta). With `baseveo-infra` too, on a machine that `baseveo doctor` accepts, it also deploys the [edge functions](#edge-functions) of `.github/e2e/functions` and tests them. To use another source directory, run `pnpm test:e2e /path/to/sources`. Install Go as specified in the CLI's `go.mod`, Docker with Compose, OpenSSL and Google Chrome. Leave loopback ports 54400–54402 free.
 
 It also installs both packed packages in an empty project, compiles the example application of `@baseveo/ssr` there, and uses it over HTTP.
 

@@ -13,6 +13,7 @@ import { z } from 'zod';
 import {
   createClient,
   escapeLike,
+  FunctionError,
   type BaseveoClient,
   type BroadcastMessage,
   type ChannelStatus,
@@ -48,6 +49,80 @@ async function signedUpClient(): Promise<BaseveoClient> {
   });
   expect(error).toBeNull();
   return client;
+}
+
+// The functions of .github/e2e/functions, on a stack that runs edge functions.
+if (process.env.BASEVEO_TEST_FUNCTIONS) {
+  describe('edge functions', () => {
+    const rows = z.array(z.object({ owner: z.string(), title: z.string() }));
+
+    it('act as their caller: two accounts see their own rows only', async () => {
+      const alice = await signedUpClient();
+      const bob = await signedUpClient();
+
+      const hers = await alice.functions.invoke('todos', rows, { body: { titles: ['a', 'b'] } });
+      const his = await bob.functions.invoke('todos', rows, { body: { titles: ['c'] } });
+
+      expect(hers.error).toBeNull();
+      expect(hers.data?.map((row) => row.title).sort()).toEqual(['a', 'b']);
+      expect(his.data?.map((row) => row.title)).toEqual(['c']);
+      expect(his.data?.[0]?.owner).toBe((await bob.auth.getSession()).data?.user.id);
+    });
+
+    it('refuse a visitor, and say their own errors', async () => {
+      const visitor = createClient({ url, apiKey: anonKey });
+      const alice = await signedUpClient();
+
+      const refused = await visitor.functions.invoke('todos', { body: { titles: [] } });
+      const wrong = await alice.functions.invoke('todos', { body: { titles: [] } });
+      const missing = await alice.functions.invoke('missing');
+
+      expect(refused.error).toMatchObject({ status: 401, details: { reason: 'missing_token' } });
+      expect(refused.error).not.toBeInstanceOf(FunctionError);
+      expect(wrong.error).toBeInstanceOf(FunctionError);
+      expect(wrong.error).toMatchObject({ status: 422, code: 'no_title' });
+      expect(missing.error).toMatchObject({ status: 404, code: 'function_not_found' });
+    });
+
+    it('stream their answer', async () => {
+      const visitor = createClient({ url, apiKey: anonKey });
+
+      const { data, error } = await visitor.functions.stream('ticks');
+      const start = performance.now();
+      const parts: string[] = [];
+      for await (const part of data?.body ?? []) {
+        parts.push(new TextDecoder().decode(part));
+      }
+
+      expect(error).toBeNull();
+      expect(parts).toEqual(['data: 1\n\n', 'data: 2\n\n']);
+      expect(performance.now() - start).toBeGreaterThan(500);
+    });
+
+    it('run in the background, for the eyes of their caller only', async () => {
+      const alice = await signedUpClient();
+      const bob = await signedUpClient();
+
+      const { data, error } = await alice.functions.enqueue('report', { body: { month: 3 } });
+      const id = data?.id ?? '';
+
+      expect(error).toBeNull();
+      await vi.waitFor(
+        async () => {
+          const call = await alice.functions.execution(id);
+          expect(call.data).toMatchObject({
+            status: 'succeeded',
+            response_status: 204,
+            version: 1,
+          });
+        },
+        { timeout: 10_000, interval: 200 },
+      );
+      expect((await bob.functions.execution(id)).error?.status).toBe(404);
+      const later = await alice.functions.enqueue('report', { runAt: new Date() });
+      expect(later.error?.status).toBeGreaterThanOrEqual(400);
+    });
+  });
 }
 
 // Only the disposable source stack includes Studio and publishes todos to Realtime.

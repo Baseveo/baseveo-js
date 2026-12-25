@@ -128,6 +128,14 @@ page.realtime.subscribe({ table: 'todos' }, { onChange: console.log });
 
 Realtime closes the connection within 5 seconds after the session ends.
 
+## Edge functions
+
+```ts
+const { data, error } = await baseveo.functions.invoke('send-invite', { body: { to: 'bob' } });
+```
+
+`functions` works as in the SDK, for the signed-in visitor. The function receives an access token of 5 minutes at most: never the session's credential, nor the application key. A function that takes longer than the 10 seconds of a call needs its own `timeout`.
+
 ## Errors
 
 | `error.code`                                                  | Meaning                                                                     | What to do                                          |

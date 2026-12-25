@@ -49,6 +49,34 @@ describe('createBaseveoServer', () => {
   });
 });
 
+describe('an edge function', () => {
+  it('is called as the visitor, through the internal address', async () => {
+    const { visit, jar, sent } = browser(
+      { internalUrl: 'http://gateway:8000' },
+      { status: 200, body: { sent: true }, headers: { 'Content-Type': 'application/json' } },
+    );
+    jar.set(sessionCookie, credential('a'));
+
+    const { data } = await visit().functions.invoke('send-invite', { body: { to: 'b' } });
+
+    expect(data).toEqual({ sent: true });
+    expect(sent[0]?.url.href).toBe('http://gateway:8000/functions/v1/send-invite');
+    expect(sent[0]?.headers).toMatchObject({
+      authorization: `Bearer ${credential('a')}`,
+      'baseveo-application-key': settings.applicationKey,
+    });
+  });
+
+  it('is not called for another site', async () => {
+    const { visit, sent } = browser({});
+
+    const { error } = await visit({ origin: 'https://evil.example.test' }).functions.invoke('a');
+
+    expect(error).not.toBeNull();
+    expect(sent).toHaveLength(0);
+  });
+});
+
 describe('a request for rows', () => {
   it('carries the session, the application and the visitor, and is never cached', async () => {
     const { visit, jar, sent, init } = browser({}, { status: 200, body: [{ id: 1 }] });

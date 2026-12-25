@@ -23,7 +23,8 @@ Baseveo's TypeScript client SDK. It only talks to the gateway (`baseveo-gateway`
 - `src/rest.ts`: `QueryBuilder`, which writes `baseveo-rest`'s query syntax
 - `src/storage.ts`: buckets and files; paths are escaped segment by segment and `.` or `..` refused, which the URL parser would resolve
 - `src/realtime.ts`: `RealtimeClient`, one WebSocket shared by subscriptions, token sent in an `auth` message, reconnection with backoff
-- `src/client.ts`: `createClient`, ties auth, rest, storage and realtime together
+- `src/functions.ts`: edge functions; the contract is `functions.md` in `Baseveo/baseveo-docs`. Not to be confused with `src/rpc.ts`, which calls Postgres functions
+- `src/client.ts`: `createClient`, ties auth, rest, storage, functions and realtime together
 - `src/realtime-token.ts`: realtime tokens given by the server of an application, for its pages
 - `src/internal.ts`: what `@baseveo/ssr` shares with the SDK, exported as `@baseveo/baseveo-js/internal`; not a public API
 - `packages/ssr`: `@baseveo/ssr`, sessions for server-rendered applications (`server.ts` is its entry, `gateway-fetch.ts` adds the session and the application key to the SDK's requests); `example/` is an application that the tests use, not published. Both packages have the same version and are released together
