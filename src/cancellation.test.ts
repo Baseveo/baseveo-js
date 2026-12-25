@@ -278,6 +278,7 @@ describe('default timeouts', () => {
       record('select', client.from('todos').select()),
       record('own', client.from('todos').select().timeout(2000)),
       record('list', photos.list()),
+      record('listPage', photos.listPage()),
       record('upload', photos.upload('cat.jpg', 'meow')),
       record('uploadToSignedUrl', photos.uploadToSignedUrl('cat.jpg', 'token', 'meow')),
       record('download', photos.download('cat.jpg')),
@@ -290,8 +291,8 @@ describe('default timeouts', () => {
     await vi.advanceTimersByTimeAsync(58_000);
     await Promise.all(all);
 
-    expect(afterOneSecond).toEqual({ select: 'timeout', list: 'timeout' });
-    expect(afterTwoSeconds).toEqual({ select: 'timeout', list: 'timeout', own: 'timeout' });
+    expect(afterOneSecond).toEqual({ select: 'timeout', list: 'timeout', listPage: 'timeout' });
+    expect(afterTwoSeconds).toEqual({ ...afterOneSecond, own: 'timeout' });
     expect(codes).toMatchObject({
       upload: 'timeout',
       uploadToSignedUrl: 'timeout',

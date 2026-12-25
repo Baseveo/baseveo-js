@@ -181,12 +181,129 @@ describe('managing files', () => {
     expect(error?.code).toBe('invalid_response');
   });
 
+  it('keeps the request of a plain listing without options', async () => {
+    const { client, server } = clientWith({ status: 200, body: [] });
+
+    await client.storage.from('photos').list();
+
+    expect(server.sent[0]?.url.search).toBe('');
+  });
+
   it('builds the public URL of a file', () => {
     const { client } = clientWith();
 
     const { data } = client.storage.from('logos').getPublicUrl('brand/logo.svg');
 
     expect(data).toBe('https://demo.example.test/storage/v1/public/logos/brand/logo.svg');
+  });
+});
+
+describe('searching and sorting files', () => {
+  it('asks for a page by name without options', async () => {
+    const { client, server } = clientWith({
+      status: 200,
+      body: { objects: [stored], next_after: null },
+    });
+
+    const { data } = await client.storage.from('photos').listPage();
+
+    expect(data).toEqual({ objects: [stored], next_after: null });
+    expect(server.sent[0]?.method).toBe('GET');
+    expect(server.sent[0]?.url.pathname).toBe('/storage/v1/list/photos');
+    expect(server.sent[0]?.url.search).toBe('?sort=name');
+  });
+
+  it('sends every option', async () => {
+    const { client, server } = clientWith({ status: 200, body: { objects: [], next_after: null } });
+
+    await client.storage.from('photos').listPage({
+      prefix: 'alice/',
+      search: 'cat',
+      sort: 'size',
+      order: 'desc',
+      limit: 50,
+      after: 'cursor',
+    });
+
+    expect(Object.fromEntries(server.sent[0]?.url.searchParams ?? [])).toEqual({
+      prefix: 'alice/',
+      search: 'cat',
+      sort: 'size',
+      order: 'desc',
+      limit: '50',
+      after: 'cursor',
+    });
+  });
+
+  it.each(['Été 東京 🐈', 'e\u0301te\u0301', '100%_*.a&sort=size#?+/=', ' '])(
+    'sends the text %j as it is',
+    async (text) => {
+      const { client, server } = clientWith({
+        status: 200,
+        body: { objects: [], next_after: null },
+      });
+
+      await client.storage.from('photos').listPage({ prefix: text, search: text });
+
+      const sent = new URL(server.sent[0]?.url.href ?? '').searchParams;
+      expect([...sent]).toEqual([
+        ['sort', 'name'],
+        ['prefix', text],
+        ['search', text],
+      ]);
+    },
+  );
+
+  it('reads the next page from the end of the previous one', async () => {
+    const second = { ...stored, name: 'alice/dog.jpg' };
+    const { client, server } = clientWith(
+      { status: 200, body: { objects: [stored], next_after: 'a+b/c=' } },
+      { status: 200, body: { objects: [second], next_after: null } },
+    );
+    const names: string[] = [];
+
+    let after: string | null = null;
+    do {
+      const { data } = await client.storage.from('photos').listPage({ limit: 1, after });
+      names.push(...(data?.objects ?? []).map((object) => object.name));
+      after = data?.next_after ?? null;
+    } while (after !== null);
+
+    expect(names).toEqual(['alice/cat.jpg', 'alice/dog.jpg']);
+    expect(server.sent.map((request) => request.url.searchParams.get('after'))).toEqual([
+      null,
+      'a+b/c=',
+    ]);
+  });
+
+  it('returns the refusal of the server', async () => {
+    const { client } = clientWith({
+      status: 400,
+      body: {
+        error: 'invalid_input',
+        message: 'after does not belong to this list',
+        reason: 'invalid_cursor',
+        parameter: 'after',
+      },
+    });
+
+    const { data, error } = await client.storage.from('photos').listPage({ after: 'wrong' });
+
+    expect(data).toBeNull();
+    expect(error?.code).toBe('invalid_input');
+    expect(error?.status).toBe(400);
+    expect(error?.details).toMatchObject({ reason: 'invalid_cursor', parameter: 'after' });
+  });
+
+  it('reports a server that does not know pages, and a lost connection', async () => {
+    const { client } = clientWith({ status: 200, body: [stored] }, { networkError: 'offline' });
+    const photos = client.storage.from('photos');
+
+    const older = await photos.listPage({ search: 'cat' });
+    const offline = await photos.listPage({ search: 'cat' });
+
+    expect(older.error?.code).toBe('invalid_response');
+    expect(offline.error?.code).toBe('network_error');
   });
 });
 
