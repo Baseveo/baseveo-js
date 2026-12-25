@@ -2,7 +2,7 @@
 
 Baseveo sessions for applications that render pages on their own server, such as Next.js, Nuxt, SvelteKit or TanStack Start. It depends on no framework.
 
-The browser holds one `HttpOnly` cookie, which no script can read. Neither the page nor your server gets an access token or a refresh token. Baseveo checks the session on every request, so a sign-out applies at once, on every instance of your application. The rules are in [ssr-sessions.md](https://github.com/baseveo/baseveo-docs/blob/main/ssr-sessions.md).
+The browser holds one `HttpOnly` cookie, which no script can read. Neither the page nor your server gets an access token or a refresh token. Baseveo checks the session on every request, so a sign-out applies at once, on every instance of your application. The guide of each framework and the rules to follow are in [Server rendering](https://baseveo.com/docs/guides/server-rendering/).
 
 ## Getting started
 
