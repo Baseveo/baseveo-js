@@ -33,12 +33,30 @@ cat .github/integration/todos.sql .github/e2e/realtime.sql .github/e2e/exact-num
 other_application_key=$(openssl rand -hex 32)
 printf 'SSR_APPLICATION_KEYS=other:%s\nSITE_URL=http://localhost:3000\n' "$other_application_key" >> "$envfile"
 
+# Edge functions, when the CLI knows them and this machine can isolate them.
+functions=
+if [[ -d "$sources/baseveo-infra/services/functions" ]] && cli functions --help > /dev/null 2>&1; then
+  if cli doctor; then
+    functions=1
+    pnpm build
+    mkdir -p "$project/baseveo/functions/_shared/sdk"
+    cp -R .github/e2e/functions/. "$project/baseveo/functions"
+    cp dist/*.js "$project/baseveo/functions/_shared/sdk"
+  else
+    echo "The tests of edge functions are left out: see above." >&2
+  fi
+fi
+
 # start prints the generated keys on stdout.
 cli start --source "$sources" > /dev/null
 cli db push
+if [[ -n "$functions" ]]; then
+  cli functions deploy
+fi
 source "$envfile"
 export BASEVEO_URL=http://127.0.0.1:54400
 export BASEVEO_ANON_KEY="$ANON_KEY" BASEVEO_SERVICE_ROLE_KEY="$SERVICE_ROLE_KEY"
+export BASEVEO_TEST_FUNCTIONS="$functions"
 export BASEVEO_STUDIO_URL=http://127.0.0.1:54402
 
 # A client compiled against the packed SDK and the schema gen types writes for this database,

@@ -69,7 +69,10 @@ export interface RequestContext {
 }
 
 /** Acts for the visitor of one request. Never keep it, nor share it between requests. */
-export interface RequestClient extends Pick<BaseveoClient, 'from' | 'rpc' | 'schema' | 'storage'> {
+export interface RequestClient extends Pick<
+  BaseveoClient,
+  'from' | 'rpc' | 'schema' | 'storage' | 'functions'
+> {
   /** Sign-up, sign-in and the current session. */
   readonly auth: ServerAuthClient;
   /**
@@ -139,7 +142,7 @@ export class BaseveoServer {
       visitorAuth: createClient({ url, apiKey, fetch: visitorFetch, ...timeouts }).auth,
     });
     // eslint-disable-next-line @typescript-eslint/unbound-method -- closures, which use no `this`
-    const { from, rpc, schema, storage } = createClient({
+    const { from, rpc, schema, storage, functions } = createClient({
       url,
       apiKey,
       fetch: userFetch,
@@ -151,6 +154,7 @@ export class BaseveoServer {
       rpc,
       schema,
       storage,
+      functions,
       realtimeTokenResponse: () => realtimeTokenResponse(auth),
     };
   }

@@ -67,6 +67,18 @@ export class BaseveoError extends Error {
   }
 }
 
+/** An error status that an edge function chose, as opposed to an error of the platform. */
+export class FunctionError extends BaseveoError {
+  /** The answer, decoded after its type: a JSON value, a string, a `Blob` or `null`. */
+  readonly body: unknown;
+
+  constructor(error: BaseveoError, body: unknown) {
+    super(error.status, error.code, error.message, error.details, error.requestId);
+    this.name = 'FunctionError';
+    this.body = body;
+  }
+}
+
 // A detail of an unexpected type is dropped rather than failing the whole error: the code and
 // message still tell the caller what went wrong.
 const lenientString = z.string().optional().catch(undefined);
@@ -219,8 +231,9 @@ export async function unlessInterrupted<T>(
 
 /** File contents sent as they are, with their media type. */
 export interface Upload {
-  content: Blob | BufferSource | string;
-  contentType: string;
+  content: Blob | BufferSource | string | FormData | URLSearchParams;
+  /** Left out when `fetch` writes it, as for a form. */
+  contentType?: string;
 }
 
 /** A decoded JSON answer with the rows range the REST service reports. */
@@ -247,6 +260,11 @@ export interface Request {
   /** Set for file contents, whose default timeout is `transferTimeout`. */
   transfer?: boolean;
   limits?: RequestOptions;
+  /**
+   * Cancels the call like the signal of limits, and also the reading of an answer that the caller
+   * reads by itself, after the end of the call.
+   */
+  streamSignal?: AbortSignal;
 }
 
 /** Sends requests to the gateway of one project. */
@@ -317,7 +335,7 @@ export class Transport {
 
   /** Sends a request like `send`, and also returns the `Content-Range` of the answer. */
   async sendForRows(request: Request): Promise<Result<RowsReply>> {
-    const exchanged = await this.#exchange(request, (response) => response.text());
+    const exchanged = await this.exchange(request, (response) => response.text());
     if (exchanged.error !== null) {
       return failure(exchanged.error);
     }
@@ -347,7 +365,7 @@ export class Transport {
 
   /** Sends a request whose successful answer is file contents, returned as a Blob. */
   async download(request: Request): Promise<Result<Blob>> {
-    const exchanged = await this.#exchange(request, async (response) =>
+    const exchanged = await this.exchange(request, async (response) =>
       response.ok ? response.blob() : response.text(),
     );
     if (exchanged.error !== null) {
@@ -364,13 +382,15 @@ export class Transport {
    * Sends the request, once, and reads the answer with `read`, turning a failed connection into
    * an error. The limits of the request hold until the answer is read.
    */
-  async #exchange<Content>(
+  async exchange<Content>(
     request: Request,
     read: (response: Response) => Promise<Content>,
   ): Promise<Result<{ response: Response; content: Content }>> {
-    return this.bounded(request, ({ signal }) =>
-      unlessInterrupted(signal, () => this.#fetchAndRead(request, signal, read)),
-    );
+    return this.bounded(request, ({ signal: limit }) => {
+      const signals = [limit, request.streamSignal].filter((signal) => signal !== undefined);
+      const signal = signals.length > 1 ? AbortSignal.any(signals) : signals[0];
+      return unlessInterrupted(signal, () => this.#fetchAndRead(request, signal, read));
+    });
   }
 
   async #fetchAndRead<Content>(
@@ -391,7 +411,10 @@ export class Transport {
       ...(signal === undefined ? {} : { signal }),
     };
     if (request.upload !== undefined) {
-      headers['Content-Type'] = request.upload.contentType;
+      // A header of the caller says more than the type of the value.
+      if (request.upload.contentType !== undefined && !new Headers(headers).has('Content-Type')) {
+        headers['Content-Type'] = request.upload.contentType;
+      }
       init.body = request.upload.content;
     } else if (request.body !== undefined) {
       headers['Content-Type'] = 'application/json';
