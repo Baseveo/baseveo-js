@@ -39,8 +39,8 @@ jobs:
           VERSION: ${{ github.ref_name }}
         run: |
           verifier=$(mktemp)
-          gh api repos/Baseveo/.github/git/blobs/3c2aff19142c472533ebd773d10d19ea3eb27401 --jq .content | base64 --decode > "$verifier"
-          echo "20764a33a19fdfcaee3ed06ee39eb506e6f58f0b5fb3726b2b29ddbe51f183c7  $verifier" | sha256sum --check --status
+          gh api repos/Baseveo/.github/git/blobs/cd2b9cbe485d4c3d23a6390cf8d1b1b9e4d120dc --jq .content | base64 --decode > "$verifier"
+          echo "31313de2c90b301eaafa43c83283eb8df0fb3a2ee4d5062ccad0a3b5d5d3987e  $verifier" | sha256sum --check --status
           python3 -I "$verifier" -- sdk "$VERSION"
 
   integration:
@@ -114,8 +114,8 @@ jobs:
           TESTED: ${{ needs.integration.outputs.version }}
         run: |
           verifier=$(mktemp)
-          gh api repos/Baseveo/.github/git/blobs/3c2aff19142c472533ebd773d10d19ea3eb27401 --jq .content | base64 --decode > "$verifier"
-          echo "20764a33a19fdfcaee3ed06ee39eb506e6f58f0b5fb3726b2b29ddbe51f183c7  $verifier" | sha256sum --check --status
+          gh api repos/Baseveo/.github/git/blobs/cd2b9cbe485d4c3d23a6390cf8d1b1b9e4d120dc --jq .content | base64 --decode > "$verifier"
+          echo "31313de2c90b301eaafa43c83283eb8df0fb3a2ee4d5062ccad0a3b5d5d3987e  $verifier" | sha256sum --check --status
           python3 -I "$verifier" --expected "$APPROVAL" --integration "$TESTED" --files "$RUNNER_TEMP/baseveo-baseveo-js-${VERSION#v}.tgz" -- sdk "$VERSION"
       # Trusted publishing (OIDC) is the normal way, with no stored token. NPM_TOKEN is only for
       # a publish that trusted publishing cannot do, such as the very first one if npm refuses
@@ -160,8 +160,8 @@ jobs:
           TESTED: ${{ needs.integration.outputs.version }}
         run: |
           verifier=$(mktemp)
-          gh api repos/Baseveo/.github/git/blobs/3c2aff19142c472533ebd773d10d19ea3eb27401 --jq .content | base64 --decode > "$verifier"
-          echo "20764a33a19fdfcaee3ed06ee39eb506e6f58f0b5fb3726b2b29ddbe51f183c7  $verifier" | sha256sum --check --status
+          gh api repos/Baseveo/.github/git/blobs/cd2b9cbe485d4c3d23a6390cf8d1b1b9e4d120dc --jq .content | base64 --decode > "$verifier"
+          echo "31313de2c90b301eaafa43c83283eb8df0fb3a2ee4d5062ccad0a3b5d5d3987e  $verifier" | sha256sum --check --status
           python3 -I "$verifier" --expected "$APPROVAL" --integration "$TESTED" -- sdk "$VERSION"
       - name: Create the GitHub release
         env:
