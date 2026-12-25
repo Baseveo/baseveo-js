@@ -1,7 +1,7 @@
 # Runs when a version tag (v1.2.3, v1.2.3-rc.1) is pushed: runs the checks and the integration
-# suite against the latest Baseveo release (from 1.0, the approved one), publishes the package to npm with provenance, then
-# creates the GitHub release. The SDK has its own version: the tag must match
-# the version in package.json. The publish job runs in the npm environment, which only accepts
+# suite against the latest Baseveo release (from 1.0, the approved one), publishes the packages
+# to npm with provenance, then creates the GitHub release. The SDK and @baseveo/ssr share one
+# version, their own: the tag must match both package.json. The publish job runs in the npm environment, which only accepts
 # v*.*.* tags, and npm's trusted publisher names that environment: only that job can publish.
 name: release
 
@@ -74,15 +74,17 @@ jobs:
           node-version: 24
           package-manager-cache: false
       # The tag comes through env, never pasted into a script, so it cannot inject commands.
-      - name: Check the tag against package.json and choose the npm dist-tag
+      - name: Check the tag against both package.json and choose the npm dist-tag
         env:
           TAG: ${{ github.ref_name }}
         run: |
-          version=$(node -p 'require("./package.json").version')
-          if [ "v$version" != "$TAG" ]; then
-            echo "::error::tag $TAG does not match version $version in package.json"
-            exit 1
-          fi
+          for package in . packages/ssr; do
+            version=$(node -p 'require(process.argv[1]).version' "./$package/package.json")
+            if [ "v$version" != "$TAG" ]; then
+              echo "::error::tag $TAG does not match version $version in $package/package.json"
+              exit 1
+            fi
+          done
           # A pre-release (1.1.0-rc.1) goes to next, so that npm install does not pick it.
           case "$version" in
             *-*) echo "DIST_TAG=next" >> "$GITHUB_ENV" ;;
@@ -95,8 +97,11 @@ jobs:
           node -e 'const [a, b, c] = process.argv[1].split(".").map(Number); process.exit(a > 11 || (a === 11 && (b > 5 || (b === 5 && c >= 1))) ? 0 : 1)' "$(npm --version)"
       - run: pnpm install --frozen-lockfile
       - run: pnpm check
-      - name: Pack the exact archive for publication
-        run: npm pack --ignore-scripts --pack-destination "$RUNNER_TEMP"
+      # pnpm writes the exact version of the SDK in place of workspace:* in @baseveo/ssr.
+      - name: Pack the exact archives for publication
+        run: |
+          npm pack --ignore-scripts --pack-destination "$RUNNER_TEMP"
+          cd packages/ssr && pnpm pack --pack-destination "$RUNNER_TEMP"
       - name: Verify the release qualification
         id: qualification
         shell: bash
@@ -125,7 +130,15 @@ jobs:
             printf '//registry.npmjs.org/:_authToken=%s\n' "$NPM_TOKEN" > "$RUNNER_TEMP/.npmrc"
             export NPM_CONFIG_USERCONFIG="$RUNNER_TEMP/.npmrc"
           fi
-          npm publish "$RUNNER_TEMP/baseveo-baseveo-js-${TAG#v}.tgz" --ignore-scripts --provenance --access public --tag "$DIST_TAG"
+          # The SDK first: @baseveo/ssr depends on it. Running this job again publishes only
+          # what is missing.
+          for name in baseveo-js ssr; do
+            if npm view "@baseveo/$name@${TAG#v}" version 2>/dev/null | grep -q .; then
+              echo "::notice::@baseveo/$name ${TAG#v} is already published"
+              continue
+            fi
+            npm publish "$RUNNER_TEMP/baseveo-$name-${TAG#v}.tgz" --ignore-scripts --provenance --access public --tag "$DIST_TAG"
+          done
 
   github-release:
     needs: [authorize, integration, publish]

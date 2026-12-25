@@ -1,0 +1,16 @@
+{
+  "extends": "../../tsconfig.json",
+  "compilerOptions": {
+    "outDir": "dist",
+    "noEmit": true,
+    "types": ["node"],
+    "rootDir": "../..",
+    // The sources of the SDK, so that the checks do not need a build first.
+    "paths": {
+      "@baseveo/baseveo-js": ["../../src/index.ts"],
+      "@baseveo/baseveo-js/internal": ["../../src/internal.ts"],
+      "@baseveo/ssr": ["./src/index.ts"]
+    }
+  },
+  "include": ["src", "example/src"]
+}

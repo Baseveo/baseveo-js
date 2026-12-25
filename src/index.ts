@@ -90,6 +90,7 @@ export {
   type SubscriptionCallbacks,
   type SubscriptionStatus,
 } from './realtime.js';
+export { type RealtimeToken } from './realtime-token.js';
 export {
   RealtimeChannel,
   type BroadcastMessage,

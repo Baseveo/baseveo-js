@@ -414,7 +414,7 @@ export class Transport {
 }
 
 /** Reads the gateway's `{error, message}` answer, or names the error after its status. */
-function errorFrom(response: Response, body: unknown, text: string): BaseveoError {
+export function errorFrom(response: Response, body: unknown, text: string): BaseveoError {
   const { status } = response;
   const parsed = errorBodySchema.safeParse(body);
   return parsed.success
@@ -434,7 +434,7 @@ function requestIdOf(response: Response): string | undefined {
 }
 
 /** Decodes text as JSON, or returns null for anything else, such as an HTML error page. */
-function parseJsonOrNull(text: string): unknown {
+export function parseJsonOrNull(text: string): unknown {
   try {
     return JSON.parse(text);
   } catch {

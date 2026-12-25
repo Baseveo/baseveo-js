@@ -6,7 +6,6 @@
  */
 import { z } from 'zod';
 
-import type { AuthListener } from './auth.js';
 import {
   BaseveoError,
   detailsFrom,
@@ -68,7 +67,7 @@ export interface Subscription {
 /** What the client needs from the auth client: the current token and its changes. */
 export interface TokenSource {
   accessToken(options?: RequestOptions): Promise<Result<string | undefined>>;
-  onAuthStateChange(listener: AuthListener): () => void;
+  onAuthStateChange(listener: () => void): () => void;
 }
 
 /** Called by a socket as it opens, receives text and closes. */
@@ -342,10 +341,15 @@ export class RealtimeClient {
   /**
    * Sends the signed-in user's token, or an empty one once signed out. When the token cannot be
    * renewed the connection is closed: it never goes on as anonymous instead. The client's `timeout`
-   * is for calls: a slow renewal must not close the subscriptions.
+   * is for calls: a slow renewal must not close the subscriptions. Returns false when the
+   * connection that asked for the token is not the current one any more: the next one asks again.
    */
   async #sendToken(): Promise<boolean> {
+    const socket = this.#socket;
     const token = await this.#auth.accessToken({ timeout: Infinity });
+    if (socket !== this.#socket) {
+      return false;
+    }
     if (token.error !== null) {
       this.#failAll(token.error);
       return false;
@@ -418,6 +422,12 @@ export class RealtimeClient {
     if (code === 'token_expired') {
       // accessToken renews the session, and the new token restores the user's rights.
       void this.#sendToken();
+      return;
+    }
+    if (code === 'invalid_token' && details.reason === 'session_ended') {
+      // The session changed between the token and its check. A new connection asks for another
+      // token, after the usual wait.
+      this.#socket?.close();
       return;
     }
     if (code === 'changes_missed') {

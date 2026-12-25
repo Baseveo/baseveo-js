@@ -1,6 +1,6 @@
 {
   "name": "@baseveo/baseveo-js",
-  "version": "0.2.0",
+  "version": "0.3.0",
   "description": "Client SDK for Baseveo",
   "license": "Apache-2.0",
   "repository": {
@@ -26,6 +26,10 @@
     ".": {
       "types": "./dist/index.d.ts",
       "import": "./dist/index.js"
+    },
+    "./internal": {
+      "types": "./dist/internal.d.ts",
+      "import": "./dist/internal.js"
     }
   },
   "files": [
@@ -40,13 +44,14 @@
     "provenance": true
   },
   "scripts": {
-    "build": "tsc -p tsconfig.build.json",
+    "build": "tsc -p tsconfig.build.json && pnpm --filter @baseveo/ssr build",
     "test": "vitest run",
     "test:browser": "pnpm build && vitest run --config vitest.browser.config.ts",
     "test:e2e": "bash .github/e2e/run.sh",
+    "test:ssr": "vitest run --config vitest.ssr.config.ts",
     "test:integration": "vitest run --config vitest.integration.config.ts",
     "lint": "eslint .",
-    "typecheck": "tsc --noEmit",
+    "typecheck": "tsc --noEmit && tsc --noEmit -p packages/ssr",
     "format": "prettier --check .",
     "check": "pnpm format && pnpm lint && pnpm typecheck && pnpm test && pnpm build"
   },

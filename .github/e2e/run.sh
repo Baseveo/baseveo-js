@@ -29,6 +29,10 @@ cli migration new todos
 cat .github/integration/todos.sql .github/e2e/realtime.sql .github/e2e/exact-numbers.sql \
   > "$project"/baseveo/migrations/*_todos.sql
 
+# The application that must not use the sessions of the first one, and the address of links.
+other_application_key=$(openssl rand -hex 32)
+printf 'SSR_APPLICATION_KEYS=other:%s\nSITE_URL=http://localhost:3000\n' "$other_application_key" >> "$envfile"
+
 # start prints the generated keys on stdout.
 cli start --source "$sources" > /dev/null
 cli db push
@@ -46,6 +50,8 @@ cp .github/e2e/consumer/main.ts "$consumer/src"
 cli gen types -o "$consumer/src/database.ts"
 pnpm build
 npm pack --ignore-scripts --pack-destination "$consumer" > /dev/null
+# pnpm replaces workspace:* by the version of the SDK, as the release does.
+(cd packages/ssr && pnpm pack --pack-destination "$consumer" > /dev/null)
 versions=$(node -p '["zod", "typescript", "@types/node"].map(name => `${name}@${require(`${name}/package.json`).version}`).join(" ")')
 (
   cd "$consumer"
@@ -55,6 +61,27 @@ versions=$(node -p '["zod", "typescript", "@types/node"].map(name => `${name}@${
   ./node_modules/.bin/tsc -p .
   node dist/main.js
 )
+
+# The gateways of older CLIs know no application: Baseveo v0.13 is the first.
+if grep -q '^ *SSR_APPLICATION_KEYS:' "$compose"; then
+  export BASEVEO_APPLICATION_KEY="$SSR_APPLICATION_KEY" BASEVEO_OTHER_APPLICATION_KEY="$other_application_key"
+  # The example application of @baseveo/ssr, compiled against both packed packages.
+  application="$project/application"
+  mkdir -p "$application"
+  cp -R packages/ssr/example/tsconfig.json packages/ssr/example/src "$application"
+  (
+    cd "$application"
+    echo '{ "private": true, "type": "module" }' > package.json
+    # shellcheck disable=SC2086 # one argument per package
+    npm install --ignore-scripts --no-audit --no-fund --save-exact "$consumer"/baseveo-*.tgz $versions > /dev/null
+    ./node_modules/.bin/tsc -p .
+    APPLICATION_ORIGIN=http://localhost:54410 PORT=54410 node dist/main.js &
+    server=$!
+    trap 'kill "$server"' EXIT
+    node "$OLDPWD/.github/e2e/visit.mjs" http://localhost:54410
+  )
+  pnpm test:ssr
+fi
 
 pnpm test:integration --reporter=default --reporter=json --outputFile.json="$project/results.json"
 node -e 'const results = require(process.argv[1])
