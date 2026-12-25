@@ -1,6 +1,6 @@
 {
   "name": "@baseveo/baseveo-js",
-  "version": "0.3.0",
+  "version": "0.4.0",
   "description": "Client SDK for Baseveo",
   "license": "Apache-2.0",
   "repository": {

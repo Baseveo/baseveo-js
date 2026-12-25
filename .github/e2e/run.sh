@@ -35,7 +35,7 @@ printf 'SSR_APPLICATION_KEYS=other:%s\nSITE_URL=http://localhost:3000\n' "$other
 
 # Edge functions, when the CLI knows them and this machine can isolate them.
 functions=
-if [[ -d "$sources/baseveo-infra/services/functions" ]] && cli functions --help > /dev/null 2>&1; then
+if [[ -d "$sources/baseveo-functions" ]] && cli functions --help > /dev/null 2>&1; then
   if cli doctor; then
     functions=1
     pnpm build

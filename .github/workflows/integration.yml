@@ -11,6 +11,7 @@ on:
     paths:
       - .github/workflows/integration.yml
       - .github/integration/**
+      - .github/e2e/functions/**
   workflow_dispatch:
     inputs:
       version:
@@ -93,10 +94,30 @@ jobs:
           printf 'SSR_APPLICATION_KEYS=other:%s\nSITE_URL=http://localhost:3000\n' "$(openssl rand -hex 32)" \
             >> "$PROJECT/baseveo/.env"
 
-      - name: Start the stack and apply the migrations
+      # Baseveo v0.14.0 is the first version with edge functions. The first doctor writes the
+      # AppArmor profile that it asks for, as on the machine of a user.
+      - name: Add the edge functions of the tests, with the SDK of this checkout
+        run: |
+          if ! baseveo functions --help > /dev/null 2>&1; then
+            echo "::notice::Baseveo $BASEVEO_VERSION has no edge functions: they were not tested"
+            exit 0
+          fi
+          pnpm build
+          mkdir -p "$PROJECT/baseveo/functions/_shared/sdk"
+          cp -R .github/e2e/functions/. "$PROJECT/baseveo/functions"
+          cp dist/*.js "$PROJECT/baseveo/functions/_shared/sdk"
+          baseveo --workdir "$PROJECT" doctor || true
+          sudo apparmor_parser --replace "$PROJECT/baseveo/.temp/functions-apparmor.profile"
+          baseveo --workdir "$PROJECT" doctor
+          echo "BASEVEO_TEST_FUNCTIONS=1" >> "$GITHUB_ENV"
+
+      - name: Start the stack, apply the migrations and deploy the functions
         run: |
           baseveo --workdir "$PROJECT" start
           baseveo --workdir "$PROJECT" db push
+          if [ -n "${BASEVEO_TEST_FUNCTIONS:-}" ]; then
+            baseveo --workdir "$PROJECT" functions deploy
+          fi
 
       - name: Check that every service runs the expected version
         run: |
@@ -116,6 +137,9 @@ jobs:
           for service in auth rest realtime storage meta; do
             check "http://127.0.0.1:54400/$service/v1/healthz" -H "apikey: $ANON_KEY"
           done
+          if [ -n "${BASEVEO_TEST_FUNCTIONS:-}" ]; then
+            check http://127.0.0.1:54400/functions/v1/healthz -H "apikey: $ANON_KEY"
+          fi
 
       - name: Run the integration suite
         env:
