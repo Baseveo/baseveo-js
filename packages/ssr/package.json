@@ -1,6 +1,6 @@
 {
   "name": "@baseveo/ssr",
-  "version": "0.4.0",
+  "version": "0.5.0",
   "description": "Baseveo sessions for server-rendered applications",
   "license": "Apache-2.0",
   "repository": {

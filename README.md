@@ -419,7 +419,7 @@ const { data: url } = baseveo.storage.from('logos').getPublicUrl('logo.svg'); //
 
 ### Searching and sorting files
 
-`listPage` searches in a folder, sorts, and reads page by page:
+`listPage` searches in a folder, sorts, and reads page by page. Needs Baseveo v0.15 or later:
 
 ```ts
 let after: string | null = null;
@@ -438,7 +438,7 @@ do {
 } while (after !== null);
 ```
 
-The search is literal (`%` and `*` are ordinary characters); case does not count, accents do. Keep the same `prefix`, `search`, `sort` and `order` from one page to the next, or `after` is refused (`invalid_input`, `details.reason` `invalid_cursor`). A file whose size or date changes meanwhile may appear twice or not at all when sorting by it. There is no total. A server whose storage service does not have these pages yet gives `invalid_response`.
+The search is literal (`%` and `*` are ordinary characters); case does not count, accents do. Keep the same `prefix`, `search`, `sort` and `order` from one page to the next, or `after` is refused (`invalid_input`, `details.reason` `invalid_cursor`). A file whose size or date changes meanwhile may appear twice or not at all when sorting by it. There is no total. An earlier version of Baseveo gives `invalid_response`.
 
 `list` stays as it was: an array by name, with `offset`.
 
